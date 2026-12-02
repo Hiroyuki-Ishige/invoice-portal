@@ -14,9 +14,9 @@ import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel"
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
 import { useOpenWorkbook } from "@/components/invoices/WorkbookPassword";
-import { FIELD, ISSUED_INVOICES_KEY, customersFetcher, type Built } from "@/components/invoices/shared";
+import { CREDIT_NOTE_CHIP, FIELD, ISSUED_INVOICES_KEY, customersFetcher, yenSigned, type Built } from "@/components/invoices/shared";
 import type { Customer } from "@/lib/invoice/customer-record";
-import type { SavedInvoice } from "@/lib/invoice/invoice-record";
+import { CHOSEN_TITLES, documentAmount, titleForClaim, type SavedInvoice } from "@/lib/invoice/invoice-record";
 import { formatAmount } from "@/lib/utils/format";
 import { CLAIM_SHEET_NAME, ClaimSheetError, parseClaimSheet, statementFor, type ParsedClaim } from "@/lib/invoice/claim-sheet";
 import { RD_DESCRIPTION, RD_SHEET_NAME, parseRdReimbursementSheet, type ParsedRdReimbursement } from "@/lib/invoice/rd-reimbursement-sheet";
@@ -25,7 +25,6 @@ import { formatMonthLabel, lastDayOfMonth, parseDateInput, toDateInput } from "@
 import { openPdfInTab, renderDraftPdf, renderPdf } from "@/lib/invoice/render-pdf";
 import type { DocumentTitle } from "@/lib/invoice/build-pdf";
 
-const TITLES: DocumentTitle[] = ["INVOICE", "DEBIT NOTE"];
 const DESCRIPTION = "Reimbursement for the expense";
 
 /**
@@ -36,6 +35,7 @@ const DESCRIPTION = "Reimbursement for the expense";
 interface Row {
   key: string;
   claimTo: string;
+  /** As the sheet has it: below zero, the row is issued as a CREDIT NOTE of `documentAmount`. */
   amount: number;
   description: string;
   statement: Statement | null;
@@ -126,8 +126,8 @@ export default function Page() {
       claimTo: line.claimTo,
       amount: line.amount,
       description: DESCRIPTION,
-      // The month's expenses page, made this company's: page 2 of each expense invoice.
-      statement: claim?.statement ? statementFor(claim.statement, line) : null,
+      // The month's expenses page, made this company's: page 2 of each expense invoice (not of a credit note).
+      statement: statementFor(claim?.statement ?? null, line),
     })),
     ...(rd
       ? [{ key: `rd:${rd.claimTo.toLowerCase()}`, claimTo: rd.claimTo, amount: rd.amount, description: RD_DESCRIPTION, statement: rd.statement }]
@@ -135,7 +135,8 @@ export default function Page() {
   ].map((row) => ({ ...row, customer: customerByCode.get(row.claimTo.toLowerCase()) }));
   const creatable = rows.filter((r) => r.customer);
   // What was chosen on this screen, else the customer's default (Admin > Customers) - both kinds come from the expenses workbook.
-  const titleOf = (row: Row): DocumentTitle => titles[row.key] || row.customer?.defaultTitles.expense || "INVOICE";
+  // A negative claim is a CREDIT NOTE whatever was chosen.
+  const titleOf = (row: Row): DocumentTitle => titleForClaim(row.amount, titles[row.key] || row.customer?.defaultTitles.expense || "INVOICE");
   const sum = claim ? claim.lines.reduce((a, l) => a + l.amount, 0) : 0;
   /** The review table in one block per sheet, each with its own total and the check against that sheet. */
   const groups = [
@@ -189,7 +190,7 @@ export default function Page() {
             claimTo: row.claimTo,
             title: titleOf(row),
             description: row.description,
-            amount: row.amount,
+            amount: documentAmount(row.amount),
             ...(row.statement ? { statement: row.statement } : {}),
           })),
         }),
@@ -249,7 +250,7 @@ export default function Page() {
           monthLabel: formatMonthLabel(claim.claimMonth),
           customer,
           description: row.description,
-          amount: row.amount,
+          amount: documentAmount(row.amount),
           statement: row.statement,
         })
       );
@@ -354,9 +355,13 @@ export default function Page() {
                         <tr key={row.key} className="border-b border-slate-100 dark:border-slate-800 align-middle">
                           <td className="py-2 pr-3 font-medium text-[#2D2A28] dark:text-white">
                             {row.claimTo}
-                            {row.statement && (
+                            {(row.statement || row.amount < 0) && (
                               <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">
-                                {row.key.startsWith("rd:") ? "R&D reimbursement - 2 pages" : "2 pages (with the A/C table)"}
+                                {row.amount < 0
+                                  ? "Negative - a credit note, 1 page"
+                                  : row.key.startsWith("rd:")
+                                    ? "R&D reimbursement - 2 pages"
+                                    : "2 pages (with the A/C table)"}
                               </span>
                             )}
                           </td>
@@ -377,9 +382,13 @@ export default function Page() {
                               </span>
                             )}
                           </td>
-                          <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(row.amount, 0)}</td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{yenSigned(row.amount)}</td>
                           <td className="py-2 pr-3">
-                            {customer && (
+                            {customer && row.amount < 0 ? (
+                              <span className={CREDIT_NOTE_CHIP} title="A negative amount is issued as a credit note">
+                                CREDIT NOTE
+                              </span>
+                            ) : customer && (
                               <select
                                 className={`${FIELD} disabled:opacity-50`}
                                 disabled={issuedDone}
@@ -390,7 +399,7 @@ export default function Page() {
                                   clearBuilt();
                                 }}
                               >
-                                {TITLES.map((t) => (
+                                {CHOSEN_TITLES.map((t) => (
                                   <option key={t} value={t}>
                                     {t}
                                   </option>
@@ -433,7 +442,7 @@ export default function Page() {
                             {groups.length > 1 ? `Total - ${group.sheet}` : "Total"}
                           </td>
                           <td className="pt-3 text-right font-semibold tabular-nums text-[#2D2A28] dark:text-white">
-                            ¥{formatAmount(group.total, 0)}
+                            {yenSigned(group.total)}
                           </td>
                           <td colSpan={3} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
                             {group.check}

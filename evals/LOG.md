@@ -75,3 +75,23 @@
 - 結果: 新規 1 課題は採点役 `Explore` 1 体で 6/6 + 共通の条件も合格。常設 12 課題は `compare.mts r5 r6` で全課題 same (後退なし)。機械の判定の失敗 0 (13 課題)。
 - ゲート: 1 `tsc`・`build`・lint (変えたファイル) 通過 / 2 後退なし / 3 失敗 5 → 0 / 4 新規課題 全条件合格 / 5 採点役 1 体、生成は 13 課題で約 1.5 秒。
 - `/cp review` で High の指摘: 残る 1 つが New Business 側だけのとき R&D として読み、誤った請求書になる (直す前は断っていたので後退)。見出しに New Business とある、または R 列以降なら断るように直し、`patent-no-nb-block` に入力 `only-nb-left` (R&D のブロックを消したもの) を足した。warnings に読んだセル (C3 など) を出す。採点役 1 体で 7/7 + 共通 4/4、常設 12 課題は r6 と同一。
+
+## 2026-12-02 r7 - 条件「経理のテストの所見 (2026-12-01) を直す」
+
+- 読み方: 所見は 4 つ。(1) 立替費用で 1 社がマイナスだとブック全体が断られる (2) 特許・研究費用でマイナスの行は請求書を作らない - どちらも経理の回答どおり **CREDIT NOTE** にする
+  (見本 HYM1AC2026-162: 1 ページ、金額は符号なし、末尾は `This is computer generated CREDIT NOTE ...`) (3) R&D (HOMT) が通知の一覧に出ない (4) HOMS の宛先が無い。
+  (3) は評価の外 (Dataverse): 本番のログで `hi_statement` の長さの上限が **4,000** (コードは 20,000) で、R&D の 2 ページ目 (約 6,000 文字) の保存が 2 回とも断られていた。
+  画面の失敗の文は「列が無い」と誤って出ていた。(4) は設定 (Admin > Mail Notifications に HOMS の宛先が無い)。
+- 課題: `patent-negative` の受け入れ条件を CREDIT NOTE に書き換え、`expense-negative` を新設 (架空。HOGV がマイナス、A/C 表の HOGV 列もマイナス)。
+- 直す前 (`r7-before`): `expense-negative` 5 件 (読込で断られて 0 枚)、`patent-negative` 9 件 (CREDIT NOTE が無く、警告が出る)。層はどちらも Excel 読込 + 表題。
+- 直したこと: 表題の規則を 1 か所に (`invoice-record.ts` の `titleForClaim` / `documentAmount` / `signedAmount`、`hi_title` に CREDIT NOTE = 3)。
+  `claim-sheet.ts`・`patent-sheet.ts` はマイナスを行に残す (符号付き。シートの合計との照合はそのまま)。CREDIT NOTE は 1 ページ (`statementFor` が null、特許の `withPage` も付けない)。
+  発行の確認はどの表題も受け、CREDIT NOTE の 2 ページ目は断る。PDF はマイナスの額や 2 ページ目付きの CREDIT NOTE が来たら止まる。
+  通知は件名・見出し・表で CREDIT NOTE と分かり、混ざる通知の合計は差し引き (`Net total`)。請求書だけの通知は今までと 1 バイトも違わない (比較で確かめた)。
+  評価の外: 発行 API の失敗の文 (長さ超過・列なし・CREDIT NOTE の選択肢なしを分けて、Top up を案内)、Admin > Setup の Invoice tables が 選択肢の不足と列の短さを見つけて直す (Top up)。
+- 結果 (`r7`): 機械の判定の失敗 14 → 0 (14 課題)。採点役 `Explore` 2 体: `expense-negative` 6/6 + 共通 4/4、`patent-negative` 6/6 + 共通 4/4。
+  採点役の指摘「these invoice and credit note」(英語の誤り) は直した (`these documents`)。常設 12 課題は `compare.mts r6c r7` で same。
+- 記録だけ: 通知の表は CREDIT NOTE を `-¥98,765` と書く (PDF は符号なし) - 差し引きの合計と合わせるため。DEBIT NOTE の通知が「Invoice issued」と書く・2 ページ目の `HOMS-J※` と日本語の科目名が
+  Node の PDF テキストに出ない (canvas で描く) のは前から。
+- ゲート: 1 `tsc`・`build` 通過、lint は変えたファイルで指摘なし / 2 後退なし / 3 失敗 14 → 0 / 4 全条件合格 / 5 採点は 2 体で約 8.1 万トークン (1 課題あたり約 4 万、r3 の約 3.5 万の 1.16 倍)、生成は 14 課題で約 1.5 秒。
+- 見た目は未確認: `build-pdf.ts` は表題の文字が変わるだけだが、CREDIT NOTE の PDF を 1 枚、見本 HYM1AC2026-162 と見比べるまで「未確認」。

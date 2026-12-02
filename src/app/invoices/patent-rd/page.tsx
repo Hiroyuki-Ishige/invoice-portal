@@ -14,9 +14,9 @@ import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel"
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
 import { useOpenWorkbook } from "@/components/invoices/WorkbookPassword";
-import { FIELD, ISSUED_INVOICES_KEY, customersFetcher, type Built } from "@/components/invoices/shared";
+import { CREDIT_NOTE_CHIP, FIELD, ISSUED_INVOICES_KEY, customersFetcher, yenSigned, type Built } from "@/components/invoices/shared";
 import type { Customer } from "@/lib/invoice/customer-record";
-import type { SavedInvoice } from "@/lib/invoice/invoice-record";
+import { CHOSEN_TITLES, documentAmount, titleForClaim, type SavedInvoice } from "@/lib/invoice/invoice-record";
 import { formatAmount } from "@/lib/utils/format";
 import { PATENT_RD_KINDS, PATENT_SHEET_NAME, RD_SHEET_NAME, parsePatentRdWorkbook, type ParsedPatentRd, type PatentRdLine } from "@/lib/invoice/patent-sheet";
 import { SheetReadError } from "@/lib/invoice/xlsx-sheet";
@@ -24,7 +24,6 @@ import { formatMonthLabel, lastDayOfMonth, parseDateInput, toDateInput } from "@
 import { openPdfInTab, renderDraftPdf, renderPdf } from "@/lib/invoice/render-pdf";
 import type { DocumentTitle } from "@/lib/invoice/build-pdf";
 
-const TITLES: DocumentTitle[] = ["INVOICE", "DEBIT NOTE"];
 
 /**
  * Upload the monthly Patent & R&D workbook, choose INVOICE / DEBIT NOTE per document, and get
@@ -95,9 +94,9 @@ export default function Page() {
 
   const rows = (claim?.lines ?? []).map((line, index) => ({ line, index, customer: customerByCode.get(line.claimTo.toLowerCase()) }));
   const creatable = rows.filter((r) => r.customer);
-  // What was chosen on this screen, else the customer's default (Admin > Customers).
-  const titleOf = (row: { index: number; customer?: Customer }): DocumentTitle =>
-    titles[row.index] || row.customer?.defaultTitles["patent-rd"] || "INVOICE";
+  // What was chosen on this screen, else the customer's default (Admin > Customers). A negative claim is a CREDIT NOTE.
+  const titleOf = (row: { line: PatentRdLine; index: number; customer?: Customer }): DocumentTitle =>
+    titleForClaim(row.line.amount, titles[row.index] || row.customer?.defaultTitles["patent-rd"] || "INVOICE");
   const canBuild = !!claim && !!date && creatable.length > 0 && !building && !issuedDone;
   const sum = claim ? claim.lines.reduce((a, l) => a + l.amount, 0) : 0;
   const mismatches = (claim?.checks ?? []).filter((c) => c.sum !== c.sheetTotal);
@@ -115,12 +114,12 @@ export default function Page() {
     try {
       await openPdfInTab(() =>
         renderDraftPdf({
-          title: titleOf({ index, customer }),
+          title: titleOf({ line, index, customer }),
           invoiceDate: date,
           monthLabel: formatMonthLabel(claim.claimMonth),
           customer,
           description: line.description,
-          amount: line.amount,
+          amount: documentAmount(line.amount),
           statement: line.statement,
         })
       );
@@ -144,9 +143,9 @@ export default function Page() {
           monthLabel: formatMonthLabel(claim.claimMonth),
           items: creatable.map(({ line, index, customer }) => ({
             claimTo: line.claimTo,
-            title: titleOf({ index, customer }),
+            title: titleOf({ line, index, customer }),
             description: line.description,
-            amount: line.amount,
+            amount: documentAmount(line.amount),
             ...(line.statement ? { statement: line.statement } : {}),
           })),
         }),
@@ -267,9 +266,13 @@ export default function Page() {
                           <tr key={index} className="border-b border-slate-100 dark:border-slate-800 align-middle">
                             <td className="py-2 pr-3 text-slate-700 dark:text-slate-200" title={line.description}>
                               {PATENT_RD_KINDS[line.kind].label}
-                              {line.statement && (
+                              {(line.statement || line.amount < 0) && (
                                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                                  {line.statement.layout === "allocation" ? "2 pages (with the allocation and A/C table)" : "2 pages (with the department table)"}
+                                  {line.amount < 0
+                                    ? "Negative - a credit note, 1 page"
+                                    : line.statement?.layout === "allocation"
+                                      ? "2 pages (with the allocation and A/C table)"
+                                      : "2 pages (with the department table)"}
                                 </span>
                               )}
                             </td>
@@ -291,20 +294,24 @@ export default function Page() {
                                 </span>
                               )}
                             </td>
-                            <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(line.amount, 0)}</td>
+                            <td className="py-2 pr-3 text-right tabular-nums">{yenSigned(line.amount)}</td>
                             <td className="py-2 pr-3">
-                              {customer && (
+                              {customer && line.amount < 0 ? (
+                                <span className={CREDIT_NOTE_CHIP} title="A negative amount is issued as a credit note">
+                                  CREDIT NOTE
+                                </span>
+                              ) : customer && (
                                 <select
                                   className={`${FIELD} disabled:opacity-50`}
                                   disabled={issuedDone}
                                 aria-label={`Title for ${line.claimTo} (${PATENT_RD_KINDS[line.kind].label})`}
-                                  value={titleOf({ index, customer })}
+                                  value={titleOf({ line, index, customer })}
                                   onChange={(e) => {
                                     setTitles((t) => ({ ...t, [index]: e.target.value as DocumentTitle }));
                                     clearBuilt();
                                   }}
                                 >
-                                  {TITLES.map((t) => (
+                                  {CHOSEN_TITLES.map((t) => (
                                     <option key={t} value={t}>
                                       {t}
                                     </option>
@@ -346,7 +353,7 @@ export default function Page() {
                             Total
                           </td>
                           <td className="pt-3 text-right font-semibold tabular-nums text-[#2D2A28] dark:text-white">
-                            ¥{formatAmount(sum, 0)}
+                            {yenSigned(sum)}
                           </td>
                           <td colSpan={3} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
                             {claim.checks.length === 0

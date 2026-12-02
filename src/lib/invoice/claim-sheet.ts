@@ -9,13 +9,13 @@ export const CLAIM_SHEET_NAME = "請求_出向者立替費用";
 export interface ClaimLine {
   /** The "Claim to" label with the `※` footnote mark removed: `HLAM`, `HOGV`, `HOMS-J`... */
   claimTo: string;
-  /** Whole yen, greater than zero. */
+  /** Whole yen, never 0. **Below zero is a CREDIT NOTE** (`titleForClaim`), printed without its sign. */
   amount: number;
 }
 
 export interface ParsedClaim {
   claimMonth: YearMonth;
-  /** Only the entities with something to claim - a row of 0 produces no invoice. */
+  /** Only the entities with something to claim - a row of 0 produces no invoice, a negative one a CREDIT NOTE. */
   lines: ClaimLine[];
   /** The total the sheet itself prints under the table, when it has one. */
   sheetTotal: number | null;
@@ -29,8 +29,12 @@ export interface ParsedClaim {
   statement: Statement | null;
 }
 
-/** The month's expenses page as one company's page 2: the same page, with its claim and amount. */
-export function statementFor(statement: Statement, line: ClaimLine): Statement {
+/**
+ * The month's expenses page as one company's page 2: the same page, with its claim and amount.
+ * `null` for a negative claim - a CREDIT NOTE is one page, as the one issued by hand (HYM1AC2026-162).
+ */
+export function statementFor(statement: Statement | null, line: ClaimLine): Statement | null {
+  if (!statement || line.amount < 0) return null;
   return { ...statement, claimTo: line.claimTo, amount: line.amount };
 }
 
@@ -117,8 +121,8 @@ export async function parseClaimSheet(file: ArrayBuffer): Promise<ParsedClaim> {
     if (!Number.isInteger(n)) {
       throw new SheetReadError(`The amount for ${label} (${amountRef(r)}) is not a whole number (${n}). Round it to whole yen.`);
     }
-    if (n < 0) throw new SheetReadError(`The amount for ${label} (${amountRef(r)}) is negative (${n}).`);
-    if (n > 0) lines.push({ claimTo: label, amount: n });
+    // A negative amount used to refuse the whole sheet (reported 2026-12-01): it is a CREDIT NOTE now.
+    if (n !== 0) lines.push({ claimTo: label, amount: n });
   }
 
   const warnings: string[] = [];
@@ -149,7 +153,12 @@ export async function parseClaimSheet(file: ArrayBuffer): Promise<ParsedClaim> {
     sheetTotal,
   });
   if (!statement) warnings.push(`${CLAIM_SHEET_NAME}: no "A/C Code" table under the claim list, so the invoices have no second page.`);
-  else for (const line of lines) assertIssuable(statementFor(statement, line), line.amount, line.claimTo, CLAIM_SHEET_NAME, (m) => new SheetReadError(m));
+  else {
+    for (const line of lines) {
+      const page = statementFor(statement, line);
+      if (page) assertIssuable(page, line.amount, line.claimTo, CLAIM_SHEET_NAME, (m) => new SheetReadError(m));
+    }
+  }
   return { claimMonth, lines, sheetTotal, warnings, statement };
 }
 

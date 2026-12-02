@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ClaimSheetError, parseClaimSheet, statementFor } from "../src/lib/invoice/claim-sheet";
 import { parsePatentRdWorkbook } from "../src/lib/invoice/patent-sheet";
 import { RD_DESCRIPTION, parseRdReimbursementSheet, type ParsedRdReimbursement } from "../src/lib/invoice/rd-reimbursement-sheet";
-import { validateIssueRequest } from "../src/lib/invoice/invoice-record";
+import { documentAmount, titleForClaim, validateIssueRequest } from "../src/lib/invoice/invoice-record";
 import type { Statement } from "../src/lib/invoice/statement-record";
 import { buildInvoicePdf } from "../src/lib/invoice/build-pdf";
 import { invoiceNumberFor } from "../src/lib/invoice/invoice-number";
@@ -109,7 +109,7 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
               claimTo: l.claimTo,
               amount: l.amount,
               description: EXPENSE_DESCRIPTION,
-              statement: "statement" in claim && claim.statement ? statementFor(claim.statement, l) : null,
+              statement: "statement" in claim ? statementFor(claim.statement, l) : null,
             })),
             ...(rd ? [{ claimTo: rd.claimTo, amount: rd.amount, description: RD_DESCRIPTION, statement: rd.statement }] : []),
           ];
@@ -128,8 +128,10 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
       nextSequence.set(fiscalYear, sequence + 1);
       const number = invoiceNumberFor(date, sequence);
       const description = line.description;
-      const title = customer.defaultTitles[task.kind];
-      posted.push({ claimTo: line.claimTo, title, description, amount: line.amount, ...(line.statement ? { statement: line.statement } : {}) });
+      // A negative claim is a CREDIT NOTE, printed without its sign (`titleForClaim`, as the screens do).
+      const title = titleForClaim(line.amount, customer.defaultTitles[task.kind]);
+      const amount = documentAmount(line.amount);
+      posted.push({ claimTo: line.claimTo, title, description, amount, ...(line.statement ? { statement: line.statement } : {}) });
       const bytes = await buildInvoicePdf({
         title,
         invoiceNumber: number,
@@ -138,7 +140,7 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
         paymentTerms: customer.paymentTerms,
         description,
         monthLabel,
-        amount: line.amount,
+        amount,
         logoPng,
         statement: line.statement,
       });
@@ -154,7 +156,7 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
         customerName: customer.name,
         invoiceDate: formatInvoiceDate(date),
         monthLabel,
-        amount: line.amount,
+        amount,
         description,
         pdfFile,
         textFile,
