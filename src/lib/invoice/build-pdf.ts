@@ -1,4 +1,5 @@
 import { formatAmount } from "../utils/format";
+import type { InvoiceTitle } from "./invoice-record";
 import type { Statement } from "./statement-record";
 
 /**
@@ -8,7 +9,8 @@ import type { Statement } from "./statement-record";
  */
 export type TextRasterizer = (text: string, fontSize: number) => { png: string; width: number; height: number } | null;
 
-export type DocumentTitle = "INVOICE" | "DEBIT NOTE";
+/** What the page says it is. A CREDIT NOTE prints its amount without a sign, as HYM1AC2026-162 did. */
+export type DocumentTitle = InvoiceTitle;
 
 export interface InvoicePdfInput {
   title: DocumentTitle;
@@ -70,6 +72,9 @@ const TABLE_RIGHT = 543.7;
  * Japanese, so no font has to be embedded and the file stays at a few KB.
  */
 export async function buildInvoicePdf(input: InvoicePdfInput): Promise<Uint8Array> {
+  // A negative claim is a CREDIT NOTE with the amount printed as it is (`documentAmount`); a minus here means a caller skipped that.
+  if (input.amount < 0) throw new Error(`An amount below zero (${input.amount}) reached the PDF; it should be a CREDIT NOTE of ${-input.amount}.`);
+  if (input.title === "CREDIT NOTE" && input.statement) throw new Error("A CREDIT NOTE has no second page.");
   const { default: jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress: true });
   doc.setTextColor(0, 0, 0);

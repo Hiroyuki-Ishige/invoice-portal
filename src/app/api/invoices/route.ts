@@ -33,10 +33,33 @@ import {
   TITLE_VALUES,
   mapDataverseToInvoice,
   validateIssueRequest,
+  type IssueRequestItem,
   type SavedInvoice,
 } from "@/lib/invoice/invoice-record";
 import { SequenceError, takeNumbers } from "@/lib/invoice/sequence";
 import { handleApiError } from "@/lib/utils/api-helpers";
+
+/**
+ * Why one document could not be saved, when Dataverse's answer says something the person can act on.
+ * Each of these is fixed by Admin > Setup > Invoice tables (Top up), not by trying again:
+ * - the statement longer than the column (HOMT's R&D page, 2026-11-30 and 12-01: the column had been made
+ *   with a limit of 4,000 characters, and that page is about 6,000) - it used to be reported as "no column";
+ * - no column for the statement at all;
+ * - no CREDIT NOTE option on the title yet (added 2026-12-02).
+ */
+function saveFailureReason(error: unknown, item: IssueRequestItem): string {
+  const detail = String((error as { detail?: unknown })?.detail ?? error);
+  const topUp = "Run Admin > Setup > Invoice tables (Top up), then issue this one again.";
+  if (item.statement && detail.includes(INVOICE_FIELDS.statement)) {
+    return /maximum allowed length/i.test(detail)
+      ? `The statement page is longer than the invoice table allows. ${topUp}`
+      : `The invoice table has no column for the statement page yet. ${topUp}`;
+  }
+  if (item.title === "CREDIT NOTE" && detail.includes(INVOICE_FIELDS.title)) {
+    return `The invoice table does not have the CREDIT NOTE title yet. ${topUp}`;
+  }
+  return "It could not be saved.";
+}
 
 /** A list shows the newest this many and says so when there are more (rule 44). */
 const LIST_LIMIT = 500;
@@ -167,14 +190,7 @@ export async function POST(request: NextRequest) {
         console.error(`[Invoices API] Could not save ${item.claimTo}:`, error);
         // A header without its line is not an invoice: take it back if possible.
         if (headerId) await deleteDataverseRecord(token, INVOICE_ENTITY_SET, headerId).catch(() => undefined);
-        const missingColumn = item.statement && String((error as { detail?: unknown })?.detail ?? error).includes(INVOICE_FIELDS.statement);
-        failed.push({
-          claimTo: item.claimTo,
-          index,
-          error: missingColumn
-            ? "The invoice table has no column for the statement page yet. Run Admin > Setup > Invoice tables (Top up) first."
-            : "It could not be saved.",
-        });
+        failed.push({ claimTo: item.claimTo, index, error: saveFailureReason(error, item) });
       }
     }
 

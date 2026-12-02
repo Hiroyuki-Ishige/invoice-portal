@@ -1,4 +1,5 @@
 import type { Customer } from "@/lib/invoice/customer-record";
+import { formatAmount } from "@/lib/utils/format";
 
 export interface Built {
   url: string;
@@ -24,3 +25,10 @@ export async function customersFetcher(url: string): Promise<{ customers: Custom
 /** The look of a form control on these screens (white with a black border, rule from the UI guide). */
 export const FIELD =
   "rounded-md border border-slate-900 dark:border-slate-300 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-2.5 py-1.5 text-sm";
+
+/** A claim as the review table shows it: `¥1,234`, or `-¥1,234` for a negative one (issued as a CREDIT NOTE). */
+export const yenSigned = (amount: number): string => `${amount < 0 ? "-" : ""}¥${formatAmount(Math.abs(amount), 0)}`;
+
+/** The Title cell of a negative claim: CREDIT NOTE, fixed rather than chosen. Outlined, one hue (UI guide). */
+export const CREDIT_NOTE_CHIP =
+  "inline-block px-2.5 py-1 rounded-md text-xs font-semibold border border-[#0057BC]/40 text-[#0057BC] dark:border-[#00A3DE]/50 dark:text-[#00A3DE]";

@@ -84,9 +84,29 @@ export const SEQUENCE_FIELDS = {
 /** The running number has 3 digits (`-182`); a year does not go past this. */
 export const MAX_SEQUENCE = 999;
 
-/** `hi_title` choice values. */
-export const TITLE_VALUES = { INVOICE: 1, "DEBIT NOTE": 2 } as const;
+/** `hi_title` choice values. CREDIT NOTE (3) was added 2026-12-02 - Top up adds the option. */
+export const TITLE_VALUES = { INVOICE: 1, "DEBIT NOTE": 2, "CREDIT NOTE": 3 } as const;
 export type InvoiceTitle = keyof typeof TITLE_VALUES;
+
+/** The titles a person chooses between for a claim. A CREDIT NOTE is never chosen: it is what a negative claim is. */
+export const CHOSEN_TITLES = ["INVOICE", "DEBIT NOTE"] as const satisfies readonly InvoiceTitle[];
+
+/**
+ * **A negative claim is a CREDIT NOTE** (the accounting team, 2026-12-01; HYM1AC2026-162 was issued
+ * by hand that way). It used to refuse the whole expenses workbook, and the Patent & R&D one made no
+ * document for it. Every other claim takes the title chosen for it (the customer's default, or the
+ * screen's choice) - and a chosen CREDIT NOTE on a positive claim is not honoured.
+ */
+export function titleForClaim(amount: number, chosen: InvoiceTitle): InvoiceTitle {
+  if (amount < 0) return "CREDIT NOTE";
+  return chosen === "CREDIT NOTE" ? "INVOICE" : chosen;
+}
+
+/** What the document prints and saves: a credit note prints its amount without a sign (its title says which way it goes). */
+export const documentAmount = (claim: number): number => Math.abs(claim);
+
+/** A document's amount with the sign it has for the customer: a credit note counts against what they owe. */
+export const signedAmount = (title: InvoiceTitle, amount: number): number => (title === "CREDIT NOTE" ? -amount : amount);
 
 /**
  * The kinds of invoice the app issues from a monthly Excel file. A customer's default title is
@@ -109,7 +129,9 @@ export const STATUS_LABELS: Record<InvoiceStatus, string> = {
 };
 
 export function titleFromValue(value: unknown): InvoiceTitle {
-  return value === TITLE_VALUES["DEBIT NOTE"] ? "DEBIT NOTE" : "INVOICE";
+  if (value === TITLE_VALUES["DEBIT NOTE"]) return "DEBIT NOTE";
+  if (value === TITLE_VALUES["CREDIT NOTE"]) return "CREDIT NOTE";
+  return "INVOICE";
 }
 
 export function statusFromValue(value: unknown): InvoiceStatus {
@@ -186,9 +208,9 @@ export interface IssueRequestItem {
   title: InvoiceTitle;
   /** What the invoice prints in its Description column. */
   description: string;
-  /** Whole yen, greater than zero. */
+  /** Whole yen, greater than zero - a CREDIT NOTE's too, printed as it is (`documentAmount`). */
   amount: number;
-  /** Page 2, for an invoice that carries its breakdown (R&D reimbursement). */
+  /** Page 2, for an invoice that carries its breakdown (R&D reimbursement). Never on a CREDIT NOTE. */
   statement?: Statement;
 }
 
@@ -237,18 +259,21 @@ export function validateIssueRequest(body: unknown): IssueValidation {
     const key = `${claimTo.toLowerCase()}\u0000${description.toLowerCase()}`;
     if (seen.has(key)) return { ok: false, error: `${claimTo} appears twice with the same description.` };
     seen.add(key);
-    if (r.title !== "INVOICE" && r.title !== "DEBIT NOTE") return { ok: false, error: `Choose a title for ${claimTo}.` };
+    if (typeof r.title !== "string" || !Object.hasOwn(TITLE_VALUES, r.title)) return { ok: false, error: `Choose a title for ${claimTo}.` };
+    const title = r.title as InvoiceTitle;
     const amount = r.amount;
     if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0 || amount > 9_999_999_999) {
       return { ok: false, error: `The amount for ${claimTo} is not valid.` };
     }
     let statement: Statement | undefined;
     if (r.statement !== undefined && r.statement !== null) {
+      // A credit note is one page (as the one issued by hand): its page 2 would add up to a negative claim.
+      if (title === "CREDIT NOTE") return { ok: false, error: `${claimTo}: a CREDIT NOTE has no second page.` };
       const checked = validateStatement(r.statement, amount, claimTo);
       if (!checked.ok) return { ok: false, error: `${claimTo}: ${checked.error}` };
       statement = checked.value;
     }
-    items.push({ claimTo, title: r.title, description, amount, ...(statement ? { statement } : {}) });
+    items.push({ claimTo, title, description, amount, ...(statement ? { statement } : {}) });
   }
   return { ok: true, value: { invoiceDate, monthLabel, items } };
 }

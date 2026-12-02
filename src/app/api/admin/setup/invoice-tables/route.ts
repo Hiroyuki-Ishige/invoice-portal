@@ -1,9 +1,11 @@
 /**
  * Admin Setup API - the invoice tables: `hi_invoice`, `hi_invoiceline`, `hi_invoicesequence`
  *
- * GET:  which tables exist, and which columns, relationship and key are missing
+ * GET:  which tables exist, and which columns, relationship and key are missing - and which
+ *       existing columns have fallen behind this file (a title option, a column too short)
  * POST: create what is missing (tables, then columns, then the line -> invoice lookup, then the
- *       unique key on the invoice number). Safe to run again: only what is missing is added.
+ *       unique key on the invoice number), then bring those columns up to date. Safe to run again:
+ *       only what is missing or short is changed.
  *
  * Tables come only from here (CLAUDE.md). All three are organization-owned: they are shared
  * records, and a user-owned table would show each person only the rows they created. Nothing
@@ -208,6 +210,36 @@ interface Status {
   missing: string[];
 }
 
+const attributeUrl = (logicalName: string, column: string, type: string) =>
+  `${API}/EntityDefinitions(LogicalName='${logicalName}')/Attributes(LogicalName='${column}')/${ODATA}.${type}`;
+
+/** The `hi_title` options this file names and the column does not have yet (CREDIT NOTE, 2026-12-02). `null`: could not ask. */
+async function readMissingTitleOptions(token: string): Promise<Array<[string, number]> | null> {
+  const response = await fetch(`${attributeUrl(INVOICE_LOGICAL_NAME, F.title, "PicklistAttributeMetadata")}?$select=LogicalName&$expand=OptionSet`, {
+    headers: headers(token),
+    signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { OptionSet?: { Options?: { Value: number }[] } };
+  const have = new Set((body.OptionSet?.Options ?? []).map((o) => o.Value));
+  return Object.entries(TITLE_VALUES).filter(([, value]) => !have.has(value));
+}
+
+/**
+ * The statement column's length, when it is shorter than this file asks for. **It was 4,000 in production**
+ * (seen 2026-12-01), against the 20,000 written here, so HOMT's R&D page (about 6,000) could not be saved -
+ * and adding a column only ever looked at whether it existed. `null`: long enough, or could not ask.
+ */
+async function readShortStatementLength(token: string): Promise<number | null> {
+  const response = await fetch(`${attributeUrl(INVOICE_LOGICAL_NAME, F.statement, "MemoAttributeMetadata")}?$select=MaxLength`, {
+    headers: headers(token),
+    signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const { MaxLength } = (await response.json()) as { MaxLength?: number };
+  return typeof MaxLength === "number" && MaxLength < L.statement ? MaxLength : null;
+}
+
 async function readStatus(token: string): Promise<Status> {
   const tables: Record<string, Set<string> | null> = {};
   const missing: string[] = [];
@@ -224,9 +256,17 @@ async function readStatus(token: string): Promise<Status> {
   }
   const lineNames = tables[LINE_LOGICAL_NAME];
   if (lineNames && !lineNames.has(LINE_INVOICE_LOOKUP)) missing.push(`${LINE_LOGICAL_NAME}.${LINE_INVOICE_LOOKUP} (lookup to invoice)`);
-  if (tables[INVOICE_LOGICAL_NAME]) {
+  const invoiceNames = tables[INVOICE_LOGICAL_NAME];
+  if (invoiceNames) {
     const keyExists = await readNumberKeyExists(token);
     if (keyExists === false) missing.push(`${INVOICE_LOGICAL_NAME} unique key on ${F.number}`);
+    if (invoiceNames.has(F.title)) {
+      for (const [text] of (await readMissingTitleOptions(token)) ?? []) missing.push(`${INVOICE_LOGICAL_NAME}.${F.title} option ${text}`);
+    }
+    if (invoiceNames.has(F.statement)) {
+      const short = await readShortStatementLength(token);
+      if (short !== null) missing.push(`${INVOICE_LOGICAL_NAME}.${F.statement} length ${short} -> ${L.statement}`);
+    }
   }
   return { tables, missing };
 }
@@ -362,6 +402,58 @@ export async function POST() {
         console.error("[Setup API] Failed to create the invoice number key:", (await response.text()).substring(0, 400));
         failed.push(`${INVOICE_LOGICAL_NAME} unique key on ${F.number}`);
       }
+    }
+
+    // Columns that exist but have fallen behind this file. Read again, so a column added above is seen.
+    const invoiceNow = await readColumnNames(token, INVOICE_LOGICAL_NAME);
+    let republish = false;
+    if (invoiceNow?.has(F.title)) {
+      for (const [text, value] of (await readMissingTitleOptions(token)) ?? []) {
+        const response = await fetch(`${API}/InsertOptionValue`, {
+          method: "POST",
+          headers: headers(token, true),
+          body: JSON.stringify({ EntityLogicalName: INVOICE_LOGICAL_NAME, AttributeLogicalName: F.title, Value: value, Label: label(text) }),
+        });
+        if (response.ok) {
+          added.push(`${INVOICE_LOGICAL_NAME}.${F.title} option ${text}`);
+          republish = true;
+        } else {
+          console.error(`[Setup API] Failed to add the ${text} title option:`, (await response.text()).substring(0, 400));
+          failed.push(`${INVOICE_LOGICAL_NAME}.${F.title} option ${text}`);
+        }
+      }
+    }
+    if (invoiceNow?.has(F.statement) && (await readShortStatementLength(token)) !== null) {
+      // An attribute is changed by sending the whole of it back with the new length.
+      const url = attributeUrl(INVOICE_LOGICAL_NAME, F.statement, "MemoAttributeMetadata");
+      const current = await fetch(url, { headers: headers(token), signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) });
+      const definition = current.ok ? ((await current.json()) as Record<string, unknown>) : null;
+      const response = definition
+        ? await fetch(`${API}/EntityDefinitions(LogicalName='${INVOICE_LOGICAL_NAME}')/Attributes(LogicalName='${F.statement}')`, {
+            method: "PUT",
+            headers: { ...headers(token, true), "MSCRM.MergeLabels": "true" },
+            body: JSON.stringify({
+              ...Object.fromEntries(Object.entries(definition).filter(([key]) => key !== "@odata.context")),
+              "@odata.type": `${ODATA}.MemoAttributeMetadata`,
+              MaxLength: L.statement,
+            }),
+          })
+        : null;
+      if (response?.ok) {
+        added.push(`${INVOICE_LOGICAL_NAME}.${F.statement} length ${L.statement}`);
+        republish = true;
+      } else {
+        console.error("[Setup API] Failed to lengthen the statement column:", response ? (await response.text()).substring(0, 400) : `read ${current.status}`);
+        failed.push(`${INVOICE_LOGICAL_NAME}.${F.statement} length ${L.statement}`);
+      }
+    }
+    if (republish) {
+      const publish = await fetch(`${API}/PublishXml`, {
+        method: "POST",
+        headers: headers(token, true),
+        body: JSON.stringify({ ParameterXml: `<importexportxml><entities><entity>${INVOICE_LOGICAL_NAME}</entity></entities></importexportxml>` }),
+      });
+      if (!publish.ok) console.error("[Setup API] Publishing the invoice table failed:", (await publish.text()).substring(0, 300));
     }
 
     const message =

@@ -32,11 +32,11 @@ export interface PatentRdLine {
   kind: PatentRdKind;
   /** The "Claim to" label: `HOMT`, `HOGV`, `HOGV2`, `HLAO`... */
   claimTo: string;
-  /** Whole yen, greater than zero. */
+  /** Whole yen, never 0. **Below zero is a CREDIT NOTE** (`titleForClaim`) of one page, printed without its sign. */
   amount: number;
   /** What the invoice prints in its Description column. */
   description: string;
-  /** Page 2 - the R&D department table (`R&D_2610.pdf`). Only the two R&D kinds have one. */
+  /** Page 2 - the R&D department table (`R&D_2610.pdf`) or the patent allocation. Never on a CREDIT NOTE. */
   statement?: Statement;
 }
 
@@ -49,7 +49,7 @@ export interface PatentRdCheck {
 
 export interface ParsedPatentRd {
   claimMonth: YearMonth;
-  /** Only claims with something to charge - a 0 produces no invoice. In the order the documents are numbered. */
+  /** Only claims with something to charge - a 0 produces no invoice, a negative a CREDIT NOTE. In the order the documents are numbered. */
   lines: PatentRdLine[];
   checks: PatentRdCheck[];
   /** Things the file could not prove, said in words for the screen (e.g. no Total row to cross-check against). */
@@ -59,7 +59,8 @@ export interface ParsedPatentRd {
 /**
  * A whole-yen amount, **which may be negative**. A negative claim used to refuse the whole workbook,
  * so the other seven documents of the month could not be issued either (reported 2026-11-26: R&D
- * (New Business) for 2026/09 was -403,695). The caller turns a negative into a warning instead.
+ * (New Business) for 2026/09 was negative). It then became a warning and no document; since
+ * 2026-12-01 it is a CREDIT NOTE (the accounting team's answer, with HYM1AC2026-162 as the model).
  */
 function wholeYen(cells: SheetCells, ref: string, what: string): number {
   const v = cells.valueOf(ref);
@@ -70,11 +71,6 @@ function wholeYen(cells: SheetCells, ref: string, what: string): number {
   }
   if (!Number.isInteger(v.value)) throw new SheetReadError(`${what} (${ref}) is not a whole number (${v.value}). Round it to whole yen.`);
   return v.value;
-}
-
-/** What the screen says about a negative claim: no invoice is made from it, and it is not lost silently. */
-function negativeWarning(sheet: string, ref: string, claimTo: string, kind: PatentRdKind, amount: number): string {
-  return `${sheet}: the amount for ${claimTo} (${PATENT_RD_KINDS[kind].label}) in ${ref} is negative (${formatAmount(amount, 0)}). No invoice is made for it - settle it outside the portal.`;
 }
 
 /**
@@ -138,7 +134,6 @@ function readEntityBlock(
   }
 
   const lines: PatentRdLine[] = [];
-  const warnings: string[] = [];
   /** Every amount read, negatives included - what the sheet's own Total adds up. */
   let sum = 0;
   const addRow = (r: number) => {
@@ -146,8 +141,7 @@ function readEntityBlock(
     const ref = `${cols.amount}${r}`;
     const amount = wholeYen(cells, ref, `the amount for ${claimTo}`);
     sum += amount;
-    if (amount > 0) lines.push({ kind, claimTo, amount, description: PATENT_RD_KINDS[kind].description });
-    if (amount < 0) warnings.push(negativeWarning(sheet, ref, claimTo, kind, amount));
+    if (amount !== 0) lines.push({ kind, claimTo, amount, description: PATENT_RD_KINDS[kind].description });
   };
 
   if (totalRow) {
@@ -163,13 +157,12 @@ function readEntityBlock(
     }
     const sheetTotal = cells.valueOf(`${cols.amount}${totalRow}`);
     if (sheetTotal && sheetTotal.kind === "number") {
-      return { lines, check: { kind, sheetTotal: sheetTotal.value, sum }, warnings };
+      return { lines, check: { kind, sheetTotal: sheetTotal.value, sum }, warnings: [] };
     }
     return {
       lines,
       check: null,
       warnings: [
-        ...warnings,
         `${sheet}: the Total in ${cols.amount}${totalRow} could not be read as a number, so the ${PATENT_RD_KINDS[kind].label} rows are not cross-checked.`,
       ],
     };
@@ -180,7 +173,6 @@ function readEntityBlock(
     lines,
     check: null,
     warnings: [
-      ...warnings,
       `${sheet}: no "Total" row was found in column ${cols.label}, so the ${PATENT_RD_KINDS[kind].label} rows are not cross-checked. Make sure every company is listed.`,
     ],
   };
@@ -213,10 +205,11 @@ function readSingleBlock(
   if (!claimTo) throw new SheetReadError(`${sheet}: ${cols.value}${toRow} has no company to claim from.`);
   const ref = `${cols.value}${amountRow}`;
   const amount = wholeYen(cells, ref, `the amount for ${claimTo} (${PATENT_RD_KINDS[kind].label})`);
-  if (amount < 0) return { lines: [], warnings: [negativeWarning(sheet, ref, claimTo, kind, amount)] };
   if (amount === 0) return { lines: [], warnings: [] };
-  const statement = readRdStatement(cells, sheet, claimToLabel, { row: amountRow, col: claimToLabel.col }, claimTo, amount, kind);
   const line: PatentRdLine = { kind, claimTo, amount, description: PATENT_RD_KINDS[kind].description };
+  // A CREDIT NOTE is one page, as the one issued by hand: the department table is not read for it.
+  if (amount < 0) return { lines: [line], warnings: [] };
+  const statement = readRdStatement(cells, sheet, claimToLabel, { row: amountRow, col: claimToLabel.col }, claimTo, amount, kind);
   if (!statement) {
     return {
       lines: [line],
@@ -531,10 +524,15 @@ function isNewBusinessBlock(cells: SheetCells, claimTo: CellPos): boolean {
 /** A block's page as one invoice's page 2. */
 const withPage = (lines: PatentRdLine[], page: Statement | null): PatentRdLine[] =>
   page
-    ? lines.map((l) => ({
-        ...l,
-        statement: assertIssuable({ ...page, claimTo: l.claimTo, amount: l.amount }, l.amount, l.claimTo, `${PATENT_SHEET_NAME} (${PATENT_RD_KINDS[l.kind].label})`, (m) => new SheetReadError(m)),
-      }))
+    ? lines.map((l) =>
+        // A CREDIT NOTE (a negative claim) is one page.
+        l.amount < 0
+          ? l
+          : {
+              ...l,
+              statement: assertIssuable({ ...page, claimTo: l.claimTo, amount: l.amount }, l.amount, l.claimTo, `${PATENT_SHEET_NAME} (${PATENT_RD_KINDS[l.kind].label})`, (m) => new SheetReadError(m)),
+            }
+      )
     : lines;
 
 /**

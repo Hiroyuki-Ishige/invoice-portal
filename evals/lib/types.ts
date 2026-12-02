@@ -1,3 +1,4 @@
+import type { InvoiceTitle } from "../../src/lib/invoice/invoice-record";
 import type { ParsedClaim } from "../../src/lib/invoice/claim-sheet";
 import type { ParsedPatentRd } from "../../src/lib/invoice/patent-sheet";
 import type { TaskExpect } from "./expect";
@@ -22,7 +23,7 @@ export interface EvalTask {
 
 export interface IssuedInvoice {
   number: string;
-  title: string;
+  title: InvoiceTitle;
   customerCode: string;
   customerName: string;
   invoiceDate: string;
