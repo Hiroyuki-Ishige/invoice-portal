@@ -95,3 +95,23 @@
   Node の PDF テキストに出ない (canvas で描く) のは前から。
 - ゲート: 1 `tsc`・`build` 通過、lint は変えたファイルで指摘なし / 2 後退なし / 3 失敗 14 → 0 / 4 全条件合格 / 5 採点は 2 体で約 8.1 万トークン (1 課題あたり約 4 万、r3 の約 3.5 万の 1.16 倍)、生成は 14 課題で約 1.5 秒。
 - 見た目は未確認: `build-pdf.ts` は表題の文字が変わるだけだが、CREDIT NOTE の PDF を 1 枚、見本 HYM1AC2026-162 と見比べるまで「未確認」。
+
+## 2026-12-03 r8 - 条件「経理のテストの所見 (2026-12-03): CREDIT NOTE にも 2 ページ目の明細を付ける」
+
+- 読み方: 所見 (橋本さんのメール) は 1 つ。立替費用 FY2025/12 の HOMS と、特許研究費用 FY2026/09 の R&D (New Business) の CREDIT NOTE が 1 ページで、
+  ほかの請求書のような 2 ページ目の明細が無い。r7 で見本 HYM1AC2026-162 に合わせて 1 ページにしたのを改め、請求書と同じ 2 ページ目を付ける。
+  2 ページ目は Excel どおりの符号 (Claim amount `-¥98,765 = 1.1 × -¥89,786`、明細の行もマイナス)、1 ページ目は今までどおり符号なし。
+  FY2025 の「No starting number is set」は所見のとおり想定どおりで、対象外。
+- 課題: `expense-negative` と `patent-negative` の受け入れ条件を「CREDIT NOTE は 2 ページ」に書き換えた (`patent-negative` は本物と同じ 1.1 倍の形に)。
+  検査を足した: `expect.page1NotContains` (1 ページ目だけにマイナス記号が無いこと)、両課題の `checks` に「CREDIT NOTE が 2 ページ」。
+- 直す前 (`r8-before`): 失敗 12 件 (`expense-negative` 5、`patent-negative` 7)。層は Excel 読込 (2 ページ目を付けない) と PDF・発行の確認 (2 ページ目を断る)。
+- 直したこと: `statementFor` / `readRdBlock` / `withPage` がマイナスの行にも 2 ページ目を付ける。2 ページ目の Claim amount は符号付きで、
+  照合 (`validateIssueRequest`、保存からの読み戻し `mapDataverseToInvoice`、PDF) は `signedAmount(title, amount)` と比べる。
+  `claimFromBase` は Excel の ROUND と同じく 0 から遠い方へ丸める。2 ページ目の金額は `-¥1,234` (`yenSigned`)。画面の「Negative - a credit note, 1 page」は 2 pages に。
+  評価の外 (使い捨てのスクリプトで確かめて消した): 保存した CREDIT NOTE の 2 ページ目が読み戻せる、同じ 2 ページ目を INVOICE として送ると断られる。
+- 結果 (`r8`): 機械の判定の失敗 12 → 0 (14 課題)。`compare.mts r7 r8` は直した 2 課題だけ DIFFERS (`patent-negative` の 201 は 1.1 倍にしたため)、ほか 12 課題は same。
+  採点役 `Explore` 2 体: `expense-negative` 6/6 + 共通 4/4、`patent-negative` 6/6 + 共通 4/4。
+- 記録だけ (採点役の所見、前からのもの): DEBIT NOTE の通知が「Invoice issued」と書く / CREDIT NOTE の通知に「Invoice date」「invoices of the companies」が残る /
+  通知は `-¥45,678`、PDF の 1 ページ目は `¥45,678` / CREDIT NOTE にも Payment Terms が出る (見本どおり) / 2 ページ目の日本語の科目名と `HOMS-J※` は Node の PDF テキストに出ない (canvas)。
+- ゲート: 1 `tsc`・`build` 通過、lint は変えたファイルで指摘なし / 2 後退なし / 3 失敗 12 → 0 / 4 全条件合格 / 5 採点は 2 体で約 9.0 万トークン (1 課題あたり約 4.5 万、r7 の約 4 万の 1.11 倍)、生成は 14 課題で約 1.5 秒。
+- 見た目は未確認: `build-pdf.ts` の 2 ページ目にマイナスの Claim amount が載る。CREDIT NOTE の PDF を 1 枚、経理の見本 (橋本さんの HOMT の 2 ページの請求書) と見比べるまで「未確認」。

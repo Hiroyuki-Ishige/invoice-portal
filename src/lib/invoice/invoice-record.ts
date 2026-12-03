@@ -174,12 +174,13 @@ export interface SavedInvoice {
 export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInvoice {
   const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string) : "");
   const num = (key: string) => (typeof record[key] === "number" ? (record[key] as number) : 0);
+  const title = titleFromValue(record[INVOICE_FIELDS.title]);
   return {
     id: text(INVOICE_FIELDS.id),
     number: text(INVOICE_FIELDS.number),
     fiscalYear: num(INVOICE_FIELDS.fiscalYear),
     sequence: num(INVOICE_FIELDS.sequence),
-    title: titleFromValue(record[INVOICE_FIELDS.title]),
+    title,
     status: statusFromValue(record[INVOICE_FIELDS.status]),
     invoiceDate: text(INVOICE_FIELDS.invoiceDate).slice(0, 10),
     currency: text(INVOICE_FIELDS.currency) || "JPY",
@@ -197,7 +198,8 @@ export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInv
     createdBy: text("_createdby_value@OData.Community.Display.V1.FormattedValue"),
     createdOn: text("createdon"),
     modifiedOn: text("modifiedon"),
-    statement: parseStoredStatement(record[INVOICE_FIELDS.statement], num(INVOICE_FIELDS.total), text(INVOICE_FIELDS.customerCode)),
+    // The total is saved as printed (a CREDIT NOTE's without its sign); page 2 keeps the sheet's sign.
+    statement: parseStoredStatement(record[INVOICE_FIELDS.statement], signedAmount(title, num(INVOICE_FIELDS.total)), text(INVOICE_FIELDS.customerCode)),
   };
 }
 
@@ -210,7 +212,10 @@ export interface IssueRequestItem {
   description: string;
   /** Whole yen, greater than zero - a CREDIT NOTE's too, printed as it is (`documentAmount`). */
   amount: number;
-  /** Page 2, for an invoice that carries its breakdown (R&D reimbursement). Never on a CREDIT NOTE. */
+  /**
+   * Page 2, for a document that carries its breakdown. A CREDIT NOTE's too (the accounting team,
+   * 2026-12-03): its figures are the sheet's, so its Claim amount is the negative `signedAmount`.
+   */
   statement?: Statement;
 }
 
@@ -267,9 +272,8 @@ export function validateIssueRequest(body: unknown): IssueValidation {
     }
     let statement: Statement | undefined;
     if (r.statement !== undefined && r.statement !== null) {
-      // A credit note is one page (as the one issued by hand): its page 2 would add up to a negative claim.
-      if (title === "CREDIT NOTE") return { ok: false, error: `${claimTo}: a CREDIT NOTE has no second page.` };
-      const checked = validateStatement(r.statement, amount, claimTo);
+      // Page 2 is the sheet as it is: a CREDIT NOTE's adds up to the negative claim its page 1 prints unsigned.
+      const checked = validateStatement(r.statement, signedAmount(title, amount), claimTo);
       if (!checked.ok) return { ok: false, error: `${claimTo}: ${checked.error}` };
       statement = checked.value;
     }

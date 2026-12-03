@@ -16,7 +16,9 @@
 
 import { formatAmount } from "../utils/format";
 
-const yen = (n: number) => `¥${formatAmount(n, 0)}`;
+/** `¥1,234`, and `-¥1,234` below zero (a CREDIT NOTE's page 2) - never `¥-1,234`. */
+export const yenSigned = (n: number) => `${n < 0 ? "-" : ""}¥${formatAmount(Math.abs(n), 0)}`;
+const yen = yenSigned;
 
 /** A department column of the table (`Akishima Common` / `HYM11R0020`). */
 export interface StatementColumn {
@@ -74,7 +76,7 @@ export interface Statement {
   claimMonth: string;
   /** `HOMT` */
   claimTo: string;
-  /** The Claim amount - the invoice amount. */
+  /** The Claim amount - the invoice amount, with the sheet's sign (below zero on a CREDIT NOTE). */
   amount: number;
   /** When the Claim amount is a multiple of the table's total (`= 1.1 x ¥79,365,602`); `null` when they are equal. */
   factor: number | null;
@@ -112,14 +114,18 @@ const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 /** A claim-list label without its footnote mark: `HOMS※` -> `HOMS`. */
 export const summaryCode = (label: string) => label.replace(/※/g, "").trim().toLowerCase();
 
-/** The Claim amount from the table's total - `factor x total`, to the yen. */
+/**
+ * The Claim amount from the table's total - `factor x total`, to the yen. Rounded half away from
+ * zero, as Excel's ROUND: `Math.round` alone takes -0.5 up to 0, and a CREDIT NOTE's total is negative.
+ */
 export function claimFromBase(total: number, factor: number | null): number {
-  return factor === null ? total : Math.round(total * factor);
+  return factor === null ? total : Math.sign(total) * Math.round(Math.abs(total) * factor);
 }
 
 /**
  * Check a statement posted with an invoice (or read back from Dataverse). `amount` and `claimTo`
- * are the invoice's own: a page 2 that does not add up to page 1, or names another company, is refused.
+ * are the invoice's own - `amount` signed (`signedAmount`), so a CREDIT NOTE's is below zero: a page 2
+ * that does not add up to page 1, or names another company, is refused.
  * Amounts in a row may be negative (a transfer); the totals must still add up.
  */
 export function validateStatement(raw: unknown, amount: number, claimTo: string): StatementValidation {

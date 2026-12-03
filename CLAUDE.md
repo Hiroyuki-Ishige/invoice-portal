@@ -62,6 +62,7 @@ Admin / F&A Admin は一括キャンセル (1 件ずつ既存の取消 API)。Re
 割り当ては User Management の Companies = プロフィールの `hi_entityaccess` に顧客コードを入れる。`/api/invoices` `/api/invoices/[id]` `/api/customers` が絞る)。
 アプリの制限であって Dataverse のレコード単位の制限ではない。完了通知メールは `NOTICE_TEST_MODE` の間 `[TEST]` が付き、Invoice Portal へのリンクを含む。
 **CREDIT NOTE (2026-12-02)**: マイナスの請求 (立替費用・特許研究費用) は CREDIT NOTE (`hi_title` = 3、1 ページ、金額は符号なしで印字・保存。規則は `invoice-record.ts` の `titleForClaim` 1 か所)。Admin > Setup の Invoice tables の Update が、その選択肢と `hi_statement` の長さ (本番は 4,000 だった → 20,000) を直す。
+**CREDIT NOTE の 2 ページ目 (2026-12-03)**: 経理のテストの所見で、CREDIT NOTE にも請求書と同じ 2 ページ目を付ける。2 ページ目は Excel どおりの符号 (Claim amount もマイナス、`-¥1,234`)、照合は `signedAmount(title, amount)` と比べる (発行の確認・保存からの読み戻し・PDF)。
 **未実装**: PDF ファイル自体の保存 (データから毎回作る)、Draft 状態の使用。
 
 ## Tech Stack

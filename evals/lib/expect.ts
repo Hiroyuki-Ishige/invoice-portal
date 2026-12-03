@@ -32,6 +32,8 @@ export interface InputExpect {
   /** By invoice number: text that must be in that PDF (page 2 included), and text that must not. */
   pdfContains?: Record<string, string[]>;
   pdfNotContains?: Record<string, string[]>;
+  /** By invoice number: text page 1 alone must not have - a CREDIT NOTE's page 1 prints no minus, its page 2 does (2026-12-03). */
+  page1NotContains?: Record<string, string[]>;
 }
 
 /** By input label. */
@@ -123,6 +125,12 @@ export function expectChecks(result: TaskResult, expect: TaskExpect, read: Read)
     for (const [number, parts] of Object.entries(want.pdfNotContains ?? {})) {
       const text = textOf(number);
       if (text !== null) for (const p of parts) if (text.includes(p)) failures.push(at(`${number}: the PDF has "${p}", which it must not`));
+    }
+    for (const [number, parts] of Object.entries(want.page1NotContains ?? {})) {
+      const text = textOf(number);
+      if (text === null) continue;
+      const page1 = text.split(/^--- page 2 ---$/m)[0];
+      for (const p of parts) if (page1.includes(p)) failures.push(at(`${number}: page 1 has "${p}", which it must not`));
     }
   }
   return failures;

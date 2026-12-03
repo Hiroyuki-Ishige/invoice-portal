@@ -31,10 +31,11 @@ export interface ParsedClaim {
 
 /**
  * The month's expenses page as one company's page 2: the same page, with its claim and amount.
- * `null` for a negative claim - a CREDIT NOTE is one page, as the one issued by hand (HYM1AC2026-162).
+ * A negative claim (a CREDIT NOTE) gets it too, with its amount as the sheet has it (the accounting
+ * team's test, 2026-12-03 - it was one page until then).
  */
 export function statementFor(statement: Statement | null, line: ClaimLine): Statement | null {
-  if (!statement || line.amount < 0) return null;
+  if (!statement) return null;
   return { ...statement, claimTo: line.claimTo, amount: line.amount };
 }
 

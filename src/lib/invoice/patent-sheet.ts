@@ -32,11 +32,11 @@ export interface PatentRdLine {
   kind: PatentRdKind;
   /** The "Claim to" label: `HOMT`, `HOGV`, `HOGV2`, `HLAO`... */
   claimTo: string;
-  /** Whole yen, never 0. **Below zero is a CREDIT NOTE** (`titleForClaim`) of one page, printed without its sign. */
+  /** Whole yen, never 0. **Below zero is a CREDIT NOTE** (`titleForClaim`), page 1 printed without its sign, page 2 as the sheet has it. */
   amount: number;
   /** What the invoice prints in its Description column. */
   description: string;
-  /** Page 2 - the R&D department table (`R&D_2610.pdf`) or the patent allocation. Never on a CREDIT NOTE. */
+  /** Page 2 - the R&D department table (`R&D_2610.pdf`) or the patent allocation; a CREDIT NOTE's too, its figures negative. */
   statement?: Statement;
 }
 
@@ -207,8 +207,7 @@ function readSingleBlock(
   const amount = wholeYen(cells, ref, `the amount for ${claimTo} (${PATENT_RD_KINDS[kind].label})`);
   if (amount === 0) return { lines: [], warnings: [] };
   const line: PatentRdLine = { kind, claimTo, amount, description: PATENT_RD_KINDS[kind].description };
-  // A CREDIT NOTE is one page, as the one issued by hand: the department table is not read for it.
-  if (amount < 0) return { lines: [line], warnings: [] };
+  // A CREDIT NOTE reads its table too (2026-12-03): the Claim amount is 1.1 x a negative total.
   const statement = readRdStatement(cells, sheet, claimToLabel, { row: amountRow, col: claimToLabel.col }, claimTo, amount, kind);
   if (!statement) {
     return {
@@ -524,15 +523,11 @@ function isNewBusinessBlock(cells: SheetCells, claimTo: CellPos): boolean {
 /** A block's page as one invoice's page 2. */
 const withPage = (lines: PatentRdLine[], page: Statement | null): PatentRdLine[] =>
   page
-    ? lines.map((l) =>
-        // A CREDIT NOTE (a negative claim) is one page.
-        l.amount < 0
-          ? l
-          : {
-              ...l,
-              statement: assertIssuable({ ...page, claimTo: l.claimTo, amount: l.amount }, l.amount, l.claimTo, `${PATENT_SHEET_NAME} (${PATENT_RD_KINDS[l.kind].label})`, (m) => new SheetReadError(m)),
-            }
-      )
+    ? lines.map((l) => ({
+        ...l,
+        // A CREDIT NOTE (a negative claim) gets the page too, its own line negative (2026-12-03).
+        statement: assertIssuable({ ...page, claimTo: l.claimTo, amount: l.amount }, l.amount, l.claimTo, `${PATENT_SHEET_NAME} (${PATENT_RD_KINDS[l.kind].label})`, (m) => new SheetReadError(m)),
+      }))
     : lines;
 
 /**
