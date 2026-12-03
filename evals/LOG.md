@@ -115,3 +115,23 @@
   通知は `-¥45,678`、PDF の 1 ページ目は `¥45,678` / CREDIT NOTE にも Payment Terms が出る (見本どおり) / 2 ページ目の日本語の科目名と `HOMS-J※` は Node の PDF テキストに出ない (canvas)。
 - ゲート: 1 `tsc`・`build` 通過、lint は変えたファイルで指摘なし / 2 後退なし / 3 失敗 12 → 0 / 4 全条件合格 / 5 採点は 2 体で約 9.0 万トークン (1 課題あたり約 4.5 万、r7 の約 4 万の 1.11 倍)、生成は 14 課題で約 1.5 秒。
 - 見た目は未確認: `build-pdf.ts` の 2 ページ目にマイナスの Claim amount が載る。CREDIT NOTE の PDF を 1 枚、経理の見本 (橋本さんの HOMT の 2 ページの請求書) と見比べるまで「未確認」。
+
+## 2026-12-03 r9 - 条件「請求書作成についてテストして。マイナス金額についてもお願い」
+
+- 読み方: 常設 14 課題で請求書作成の全体を回して後退を見る。マイナスは、まだ課題の無い形を新しい課題で足す (直すのは失敗が出たときだけ)。
+- 新しい課題 2 つ (すべて架空):
+  `expense-negative-marked` (`※` 付きの会社 `HOMS-J※` がマイナスで、シートの合計 -255,000 もマイナス / `請求_立替研究` の Claim amount がマイナス → その分だけ断って警告、経費は発行) /
+  `patent-allocation-negative` (Patent (New Business) のブロック全体がマイナス → 配賦の 2 ページ目付きの CREDIT NOTE 2 枚。HLAO は既定の DEBIT NOTE より CREDIT NOTE が優先)。
+  受け入れ条件 6 行と同じ内容の `expect` と `checks` を書いた。
+- 検査が空振りしないことを確かめた (改変して戻した): 経費の CREDIT NOTE から 2 ページ目を外す → `expense-negative-marked` 5 件・`expense-negative` 5 件で落ちる。
+  2 ページ目の金額を `¥-` の形に戻す → `patent-allocation-negative` 9 件・`patent-negative` 3 件で落ちる。
+- 結果 (`r9`): 16 課題、機械の判定の失敗 0。`compare.mts r8 r9` は既存 14 課題すべて same (後退なし)、新しい 2 課題だけ採点。
+  採点役 `Explore` 2 体: `expense-negative-marked` 6/6 + 共通 4/4、`patent-allocation-negative` 6/6 + 共通 4/4。
+- 直したこと: なし (失敗が無い)。
+- 記録だけ (採点役の所見。どれも受け入れ条件の外で、r7・r8 から繰り返し出ているものを含む):
+  - 通知の文言: DEBIT NOTE を「invoice」と呼ぶ (r7・r8・r9) / CREDIT NOTE の通知に「Invoice date」「not a real invoice notice」「invoices of the companies」が残る (r8・r9)。
+    メールの体裁を変える直しなので、手順どおり利用者に案を示して聞く。
+  - 通知は `-¥400,000`、PDF の 1 ページ目は `¥400,000` (r8・r9)。CREDIT NOTE にも Payment Terms が出る (見本どおり)。
+  - 2 ページ目の一覧で `HOMS-J※` の名前が Node の PDF テキストに出ない・日本語の科目名が出ない: `※` と日本語は画面ではブラウザの canvas で画像にして描く (評価では描かない)。r3 から既知。画面の Preview で確かめる。
+  - `請求_立替研究` のマイナスの警告文「is not made until this is fixed」は、本当にマイナスの月なら「直す」ものではない。CREDIT NOTE にするかは TODO のまま。
+- ゲート: 1 `tsc` 通過 (アプリのコードの変更なし) / 2 後退なし / 3 対象なし / 4 新規 2 課題 全条件合格 / 5 採点は 2 体で約 9 万トークン (1 課題あたり約 4.5 万、r8 と同じ)、生成は 16 課題で約 2 秒。
