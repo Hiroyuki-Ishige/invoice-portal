@@ -269,7 +269,7 @@ export default function Page() {
                               {(line.statement || line.amount < 0) && (
                                 <span className="block text-xs text-slate-500 dark:text-slate-400">
                                   {line.amount < 0
-                                    ? "Negative - a credit note, 1 page"
+                                    ? `Negative - a credit note, ${line.statement ? "2 pages" : "1 page"}`
                                     : line.statement?.layout === "allocation"
                                       ? "2 pages (with the allocation and A/C table)"
                                       : "2 pages (with the department table)"}

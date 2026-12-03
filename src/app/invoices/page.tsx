@@ -126,7 +126,7 @@ export default function Page() {
       claimTo: line.claimTo,
       amount: line.amount,
       description: DESCRIPTION,
-      // The month's expenses page, made this company's: page 2 of each expense invoice (not of a credit note).
+      // The month's expenses page, made this company's: page 2 of each expense invoice and credit note.
       statement: statementFor(claim?.statement ?? null, line),
     })),
     ...(rd
@@ -358,7 +358,7 @@ export default function Page() {
                             {(row.statement || row.amount < 0) && (
                               <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">
                                 {row.amount < 0
-                                  ? "Negative - a credit note, 1 page"
+                                  ? `Negative - a credit note, ${row.statement ? "2 pages" : "1 page"}`
                                   : row.key.startsWith("rd:")
                                     ? "R&D reimbursement - 2 pages"
                                     : "2 pages (with the A/C table)"}

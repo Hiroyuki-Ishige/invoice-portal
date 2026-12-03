@@ -1,6 +1,6 @@
 import { formatAmount } from "../utils/format";
-import type { InvoiceTitle } from "./invoice-record";
-import type { Statement } from "./statement-record";
+import { signedAmount, type InvoiceTitle } from "./invoice-record";
+import { yenSigned, type Statement } from "./statement-record";
 
 /**
  * Text the built-in PDF fonts cannot draw (the Japanese A/C names) drawn as a picture instead:
@@ -9,7 +9,7 @@ import type { Statement } from "./statement-record";
  */
 export type TextRasterizer = (text: string, fontSize: number) => { png: string; width: number; height: number } | null;
 
-/** What the page says it is. A CREDIT NOTE prints its amount without a sign, as HYM1AC2026-162 did. */
+/** What the page says it is. A CREDIT NOTE prints its page-1 amount without a sign, as HYM1AC2026-162 did. */
 export type DocumentTitle = InvoiceTitle;
 
 export interface InvoicePdfInput {
@@ -34,7 +34,7 @@ export interface InvoicePdfInput {
   amount: number;
   /** The company mark (PNG bytes). Left out, the header carries no logo. */
   logoPng?: Uint8Array;
-  /** Page 2: the breakdown, for an invoice that carries one (R&D reimbursement). */
+  /** Page 2: the breakdown, for a document that carries one. A CREDIT NOTE's keeps the sheet's negative figures. */
   statement?: Statement | null;
   /** Needed for page 2's Japanese names; without it they are left out. */
   rasterizeText?: TextRasterizer;
@@ -74,7 +74,10 @@ const TABLE_RIGHT = 543.7;
 export async function buildInvoicePdf(input: InvoicePdfInput): Promise<Uint8Array> {
   // A negative claim is a CREDIT NOTE with the amount printed as it is (`documentAmount`); a minus here means a caller skipped that.
   if (input.amount < 0) throw new Error(`An amount below zero (${input.amount}) reached the PDF; it should be a CREDIT NOTE of ${-input.amount}.`);
-  if (input.title === "CREDIT NOTE" && input.statement) throw new Error("A CREDIT NOTE has no second page.");
+  // Page 2 is the sheet as it is, so a CREDIT NOTE's Claim amount there is page 1's amount below zero.
+  if (input.statement && input.statement.amount !== signedAmount(input.title, input.amount)) {
+    throw new Error(`Page 2 claims ${input.statement.amount}, which is not this ${input.title} of ${input.amount}.`);
+  }
   const { default: jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress: true });
   doc.setTextColor(0, 0, 0);
@@ -234,7 +237,7 @@ function drawStatementPage(doc: StatementDoc, statement: Statement, rasterize?: 
   else drawAccountTable(doc, statement, put);
 }
 
-const yenOf = (n: number) => `¥${formatAmount(n, 0)}`;
+const yenOf = yenSigned;
 
 /**
  * One amount per A/C code (`Supplies,Repair,Outsource_2610.pdf`).
