@@ -97,7 +97,7 @@ export async function parseRdReimbursementSheet(file: ArrayBuffer): Promise<Pars
     if (!figure || figure.kind !== "number" || !Number.isInteger(figure.value) || figure.value < 0) {
       throw new SheetReadError(`${where}: the amount for A/C ${code} (${refOf(amountCol, r)}) is not a whole number of yen, 0 or more.`);
     }
-    // A row the Excel filter hides is left off the printout, as on the other sheets. One with an
+    // A row the Excel filter hides is left off the printout (the Patent / R&D sheets do the same through their 印刷用ﾌｨﾙﾀｰ column). One with an
     // amount in it is refused, not dropped: the table would no longer add up.
     if (cells.isRowHidden(r)) {
       if (figure.value !== 0) {
