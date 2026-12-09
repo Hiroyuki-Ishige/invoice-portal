@@ -30,6 +30,8 @@ export interface SheetCells {
   findText(isMatch: (text: string) => boolean, maxRow: number): CellPos[];
   /** Whether column `col` (1 = A) is hidden in Excel - what the sheet leaves out when it is printed. */
   isColumnHidden(col: number): boolean;
+  /** Whether row `row` is hidden in Excel (an autofilter that filtered it out, or Hide) - a printout leaves it out. */
+  isRowHidden(row: number): boolean;
 }
 
 /** A cell by number: column 1 is A. */
@@ -245,13 +247,20 @@ export async function readSheet(file: ArrayBuffer, sheetName: string, maxRow = 6
     }
     return out.sort((a, b) => a.col - b.col || a.row - b.row);
   };
+  const isHiddenTag = (tag: string) => attr(tag, "hidden") === "1" || attr(tag, "hidden") === "true";
   const hiddenCols = new Set<number>();
   for (const m of sheetXml.matchAll(/<col\b[^>]*>/g)) {
-    if (attr(m[0], "hidden") !== "1" && attr(m[0], "hidden") !== "true") continue;
+    if (!isHiddenTag(m[0])) continue;
     const min = Number(attr(m[0], "min"));
     const max = Math.min(Number(attr(m[0], "max")), 200);
     for (let c = min; c <= max; c++) hiddenCols.add(c);
   }
   const isColumnHidden = (col: number) => hiddenCols.has(col);
-  return { sheetName: actualName ?? sheetName, valueOf, textOf, findText, isColumnHidden };
+  const hiddenRows = new Set<number>();
+  for (const m of sheetXml.matchAll(/<row\b[^>]*>/g)) {
+    if (!isHiddenTag(m[0])) continue;
+    hiddenRows.add(Number(attr(m[0], "r")));
+  }
+  const isRowHidden = (row: number) => hiddenRows.has(row);
+  return { sheetName: actualName ?? sheetName, valueOf, textOf, findText, isColumnHidden, isRowHidden };
 }

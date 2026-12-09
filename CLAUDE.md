@@ -16,6 +16,7 @@ Excel 読込、`build-pdf` = PDF、`invoice-number` = `HYM1AC{会計年度}-{連
 A/C コード表** (`rd-reimbursement-sheet.ts` = 読込、`statement-record.ts` = 2 ページ目のデータ、`build-pdf.ts` の `drawStatementPage`)。
 2 ページ目は `hi_invoice.hi_statement` (JSON) に保存して PDF を作り直す (**列は Top up で追加**)。日本語の科目名は
 フォントを埋め込まず、ブラウザの canvas で画像にして貼る (`render-pdf.ts` の `rasterizeText`)。表の Total = Claim amount を確かめる。
+**立替研究の非表示行 (2026-12-09)**: 経理の所見で、Excel のフィルタで隠した行 (`<row hidden="1">`、例 修繕費) も PDF に出ていた。`isRowHidden` (`xlsx-sheet.ts`) で読み、0 円なら省き、金額があれば止める。
 **R&D の明細 (2026-11-26)**: Patent & R&D の R&D と R&D (New Business) (HOMT、例 186 / 187) も 2 ページ目に `請求_研究` の部署別の表
 (`R&D_2610.pdf` と同じ。`patent-sheet.ts` の `readRdStatement`、`drawDepartmentTable`) を付ける。行は `印刷用ﾌｨﾙﾀｰ` が 印刷 のものだけ
 (非表示 なのに金額がある行は止める)。Claim amount = 1.1 × 表の Total を確かめる。表が無ければ 1 ページで発行し警告を出す。

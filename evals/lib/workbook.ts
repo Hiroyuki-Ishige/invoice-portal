@@ -15,7 +15,10 @@ export const month = (year: number, m: number): Date => new Date(Date.UTC(year, 
 /** A column letter to hide in a sheet, as Excel's own "Hide" does (`<col hidden="1">`). */
 export type HiddenColumns = Record<string, string[]>;
 
-export async function makeWorkbook(sheets: Record<string, Cells>, hidden: HiddenColumns = {}): Promise<ArrayBuffer> {
+/** Row numbers to hide in a sheet, as an Excel autofilter does when it filters a row out (`<row hidden="1">`). */
+export type HiddenRows = Record<string, number[]>;
+
+export async function makeWorkbook(sheets: Record<string, Cells>, hidden: HiddenColumns = {}, hiddenRows: HiddenRows = {}): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   for (const [name, cells] of Object.entries(sheets)) {
     const ws = wb.addWorksheet(name);
@@ -24,6 +27,7 @@ export async function makeWorkbook(sheets: Record<string, Cells>, hidden: Hidden
       if (value instanceof Date) ws.getCell(ref).numFmt = "yyyy/mm";
     }
     for (const col of hidden[name] ?? []) ws.getColumn(col).hidden = true;
+    for (const row of hiddenRows[name] ?? []) ws.getRow(row).hidden = true;
   }
   const buffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(buffer as ArrayBuffer).slice().buffer;

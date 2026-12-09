@@ -34,6 +34,7 @@ const label = (wanted: string) => (t: string) => t.replace(/:$/, "").trim().toLo
  * column B with the value beside them, and the table under its `A/C Code` heading, the amounts in
  * the column headed `Total`. The table ends at its own `Total` row. The rows must add up to that
  * total and the total must be the Claim amount, or nothing is issued - page 2 would contradict page 1.
+ * Rows the Excel filter hides (2026-12-09: 修繕費 on 2026/10) are not printed.
  */
 export async function parseRdReimbursementSheet(file: ArrayBuffer): Promise<ParsedRdReimbursement | null> {
   let cells;
@@ -95,6 +96,14 @@ export async function parseRdReimbursementSheet(file: ArrayBuffer): Promise<Pars
     const figure = valueOf(refOf(amountCol, r));
     if (!figure || figure.kind !== "number" || !Number.isInteger(figure.value) || figure.value < 0) {
       throw new SheetReadError(`${where}: the amount for A/C ${code} (${refOf(amountCol, r)}) is not a whole number of yen, 0 or more.`);
+    }
+    // A row the Excel filter hides is left off the printout (the Patent / R&D sheets do the same through their 印刷用ﾌｨﾙﾀｰ column). One with an
+    // amount in it is refused, not dropped: the table would no longer add up.
+    if (cells.isRowHidden(r)) {
+      if (figure.value !== 0) {
+        throw new SheetReadError(`${where}: A/C ${code} (row ${r}) has an amount but is hidden by a filter in Excel. Show the row, or clear the filter.`);
+      }
+      continue;
     }
     rows.push({
       code,
