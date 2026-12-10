@@ -294,3 +294,92 @@ export function patentSheets(claim: { year: number; month: number }, f: {
   ["印刷", "非表示", "印刷", "印刷"].forEach((v, i) => (patent[`P${headRow + 3 + i}`] = v));
   return { rd, patent };
 }
+
+export interface GaSheetOptions {
+  /** The department columns and the ratio each is shared out by. Two by default. */
+  departments?: Array<[string, "A" | "B"]>;
+  /** A/C rows with amounts; each department's total is shared over them. Two by default. */
+  accounts?: number;
+  /** A/C rows filtered out in Excel: code and what its amounts are (zeros as the real sheet has them). */
+  filtered?: Array<[string, number]>;
+}
+
+/**
+ * The `請求` sheet of the general administration workbook: the claim list (each claim 1.05 x the
+ * company's parts), then the A/C table by department. `companies`: label, then its part of each department.
+ */
+export function gaSheet(claim: { year: number; month: number }, companies: Array<[string, ...number[]]>, options: GaSheetOptions = {}): Cells {
+  const departments = options.departments ?? [["Sample Control", "A"], ["Sample PR", "B"]];
+  const col = (n: number) => (n <= 26 ? String.fromCharCode(64 + n) : `A${String.fromCharCode(38 + n)}`);
+  const dept = (i: number) => col(9 + i); // I onwards
+  const partsOf = (c: [string, ...number[]]) => c.slice(1) as number[];
+  const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
+  const totals = departments.map((_, i) => sum(companies.map((c) => partsOf(c)[i])));
+  const total = sum(totals);
+  // As Excel's ROUND: half away from zero.
+  const claimOf = (c: [string, ...number[]]) => {
+    const v = sum(partsOf(c)) * 1.05;
+    return Math.sign(v) * Math.round(Math.abs(v));
+  };
+  const cells: Cells = {
+    B1: "General Administration Fees",
+    H1: "※Allocation ratio : sample basis",
+    B2: "Claim to", C2: "Claim amount (JPY)", E2: "Total", G2: "Ratio (A)", H2: "Ratio (B)",
+  };
+  departments.forEach(([name, basis], i) => (cells[`${dept(i)}2`] = `(${basis})${name}`));
+  let r = 3;
+  for (const c of companies) {
+    const base = sum(partsOf(c));
+    Object.assign(cells, {
+      [`B${r}`]: c[0], [`C${r}`]: claimOf(c), [`D${r}`]: 1.05, [`E${r}`]: base,
+      [`G${r}`]: total ? Math.max(0, base / total) : 0, [`H${r}`]: total ? Math.max(0, base / total) : 0,
+    });
+    partsOf(c).forEach((v, i) => (cells[`${dept(i)}${r}`] = v));
+    r++;
+  }
+  Object.assign(cells, { [`B${r}`]: "Total", [`C${r}`]: sum(companies.map(claimOf)), [`E${r}`]: total });
+  totals.forEach((t, i) => (cells[`${dept(i)}${r}`] = t));
+  r += 2;
+  Object.assign(cells, { [`B${r}`]: "Claim month", [`C${r}`]: month(claim.year, claim.month) });
+  departments.forEach((_, i) => (cells[`${dept(i)}${r}`] = `HYM00G${String(i + 1).padStart(4, "0")}`));
+  r++;
+  Object.assign(cells, { [`B${r}`]: "Expense of", [`C${r}`]: month(claim.year, claim.month - 1), [`H${r}`]: "Total" });
+  departments.forEach(([name], i) => (cells[`${dept(i)}${r}`] = name));
+  r++;
+  Object.assign(cells, { [`B${r}`]: "S4_A/C Code", [`C${r}`]: "A/C Name (EN)", [`F${r}`]: "A/C Name (JP)", [`H${r}`]: total });
+  totals.forEach((t, i) => (cells[`${dept(i)}${r}`] = t));
+  r++;
+  const count = options.accounts ?? 2;
+  const shares = totals.map((t) => split(t, Array.from({ length: count }, (_, k) => (k === 0 && count === 2 ? 3 : 1))));
+  for (let k = 0; k < count; k++) {
+    const amounts = shares.map((sh) => sh[k]);
+    Object.assign(cells, { [`B${r}`]: 7000000001 + k, [`C${r}`]: `G/A sample line ${k + 1}`, [`H${r}`]: sum(amounts) });
+    amounts.forEach((a, i) => (cells[`${dept(i)}${r}`] = a));
+    r++;
+  }
+  for (const [code, amount] of options.filtered ?? []) {
+    Object.assign(cells, { [`B${r}`]: Number(code), [`C${r}`]: "Filtered sample", [`H${r}`]: amount });
+    departments.forEach((_, i) => (cells[`${dept(i)}${r}`] = i === 0 ? amount : 0));
+    r++;
+  }
+  return cells;
+}
+
+/** The cell holding `value` - to change one figure of a made-up sheet. */
+export function refWith(cells: Cells, value: string | number): string {
+  const ref = Object.keys(cells).find((k) => cells[k] === value);
+  if (!ref) throw new Error(`No cell holds ${value}`);
+  return ref;
+}
+
+/** Every cell moved `rows` down and `cols` right, as inserting rows and columns in front does. */
+export function shiftCells(cells: Cells, rows: number, cols: number): Cells {
+  const toNumber = (l: string) => [...l].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const toLetters = (n: number): string => (n > 26 ? toLetters(Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + ((n - 1) % 26));
+  return Object.fromEntries(
+    Object.entries(cells).map(([ref, value]) => {
+      const [, l, r] = /^([A-Z]+)(\d+)$/.exec(ref)!;
+      return [`${toLetters(toNumber(l) + cols)}${Number(r) + rows}`, value];
+    })
+  );
+}

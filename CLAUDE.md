@@ -28,6 +28,12 @@ A/C コード表** (`rd-reimbursement-sheet.ts` = 読込、`statement-record.ts`
 (請求先の一覧 = 1.05 × 配賦額・配賦率、Allocation ratio の行、知財チームの A/C 表。`readPatentStatement` / `drawAllocationHead`)。
 見本の PDF (Patent_2610.pdf) が無いので、配置はシートどおりに作った。配賦額の和 = 表の Total、各請求額 = 1.05 × 配賦額 (±1 円) を確かめる。
 2 ページ目の種類は `Statement.layout` (`account` / `department` / `companies` / `allocation`)。
+**Expenses (GA) (`/invoices/ga`、2026-12-10)**: 一般管理費 (間接費) の請求。`間接費請求計算(FY….xlsm)` のシート `請求` から会社ごとに 1 枚
+(`Monthly fee for general administration`)。`ga-sheet.ts` = 読込、2 ページ目は layout `ga` (`drawGaPage`、見本 `General Administration Fees_202611.pdf`):
+会社 × 部署の配賦表 (1.05 × 各部署の配賦額の和、部署ごとに配賦率 A / B) と A/C × 部署の表。全社分を同じページとして各請求書に付ける。
+A/C 表の合計は見出し行にある。フィルタで隠れた行は省き、金額があれば止める。画面は Patent & R&D と共通の `ClaimInvoiceScreen`。
+配賦一覧の会社名と `Total` は全角・半角とダッシュの違いを直して読む (`typedLabel`、2026-12-10。利用者の決定)。
+取引先の既定の表題は種類 `ga` (未設定は INVOICE。見本では HLAO・HOMS が DEBIT NOTE なので Admin > Customers で設定する)。
 **段階 2 (2026-11-18、テーブルは `Invoice-Portal` ソリューションに作成済み)**: 発行すると `hi_invoice` / `hi_invoiceline` に保存し、
 連番は `hi_invoicesequence` から自動採番 (`lib/invoice/sequence.ts`、`If-Match` で重複なし、年度内 999 まで)。
 保存済み一覧・PDF 再生成・取消 (`/invoices`)。作成・取消とも Admin / F&A Admin (`mayCancelInvoices`)。

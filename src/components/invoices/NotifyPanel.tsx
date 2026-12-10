@@ -49,12 +49,15 @@ export function NotifyPanel({
   customers,
   title = "3. Tell each site's accounting",
   onClose,
+  onBusyChange,
 }: {
   items: NotifyItem[];
   customers: Customer[];
   title?: string;
-  /** Given, the panel can be closed - from the saved list it is a step, not the end of an issue. */
-  onClose?: () => void;
+  /** Cancel: put the panel away without sending. Mail can still be sent from the saved list. */
+  onClose: () => void;
+  /** Told when a send run starts and ends, so that nothing outside rebuilds or closes the panel meanwhile. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { user, getGraphAccessToken } = useAuth();
   const [attach, setAttach] = useState(true);
@@ -68,6 +71,8 @@ export function NotifyPanel({
   const [off, setOff] = useState<Set<string>>(new Set());
   /** True from the moment Send is pressed to the end of the run - before any row says "sending" (the token is awaited first), so a quick second press cannot start a second run and mail everybody twice. */
   const running = useRef(false);
+  /** The same span as `running`, for the buttons: Cancel must not look as if it stopped a run already started. */
+  const [busy, setBusy] = useState(false);
 
   const groups = new Map<string, NotifyItem[]>();
   for (const item of items) {
@@ -156,10 +161,14 @@ export function NotifyPanel({
   async function sendAll() {
     if (running.current) return;
     running.current = true;
+    setBusy(true);
+    onBusyChange?.(true);
     try {
       await sendRows();
     } finally {
       running.current = false;
+      setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -205,15 +214,6 @@ export function NotifyPanel({
       <div className="flex items-center gap-2">
         <Mail className="w-5 h-5 text-[#0057BC] dark:text-[#00A3DE]" />
         <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">{title}</h2>
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto text-sm text-slate-500 dark:text-slate-400 hover:underline"
-          >
-            Close
-          </button>
-        )}
       </div>
       <p className="text-xs text-slate-500 dark:text-slate-400">
         One mail per company, from your own mailbox. Recipients are kept in{" "}
@@ -328,7 +328,7 @@ export function NotifyPanel({
       <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
-          disabled={sendable.length === 0 || sending}
+          disabled={sendable.length === 0 || busy}
           onClick={sendAll}
           className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
         >
@@ -338,6 +338,14 @@ export function NotifyPanel({
               ? "No mail selected"
               : "Nothing to send"
             : `Send ${sendable.length} ${sendable.length === 1 ? "mail" : "mails"}`}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={busy}
+          className="px-5 py-2.5 rounded-xl font-semibold border border-slate-900 dark:border-slate-300 bg-white dark:bg-slate-900 text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {choosable.length > 0 ? "Cancel" : "Close"}
         </button>
         <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
           <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} className="w-4 h-4 accent-[#0057BC]" />

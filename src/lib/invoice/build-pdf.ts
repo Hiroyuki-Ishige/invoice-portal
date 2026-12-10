@@ -234,6 +234,7 @@ function drawStatementPage(doc: StatementDoc, statement: Statement, rasterize?: 
   const put = writer(doc, rasterize);
   if (statement.layout === "companies") drawCompanyTable(doc, statement, put);
   else if (statement.layout === "department" || statement.layout === "allocation") drawDepartmentTable(doc, statement, put);
+  else if (statement.layout === "ga") drawGaPage(doc, statement, put);
   else drawAccountTable(doc, statement, put);
 }
 
@@ -454,6 +455,113 @@ function drawAllocationHead(doc: StatementDoc, statement: Statement, put: Return
     put(statement.allocationBasis, valueX, y);
   }
   return y + 14;
+}
+
+/**
+ * General administration (`General Administration Fees_202611.pdf`): the claim list with each
+ * company's part of every department, then the A/C table, the departments of both in the same columns.
+ */
+function drawGaPage(doc: StatementDoc, statement: Statement, put: ReturnType<typeof writer>) {
+  const LEFT = 41;
+  const RIGHT = 801;
+  // The columns left of the departments: company / A/C code, amount / EN, JP, Total, ratios.
+  const LIST = [LEFT, 104, 185, 224, 279, 351, 406];
+  const AC = [LEFT, 105, 239, 352, 406];
+  const deptLeft = 406;
+  const colW = Math.min(60, (RIGHT - deptLeft) / statement.columns.length);
+  const dept = (i: number) => deptLeft + colW * i;
+  const right = dept(statement.columns.length);
+  const ratio = (r: number | null | undefined) => (r === null || r === undefined ? "" : `${(r * 100).toFixed(1)}%`);
+  const box = (x: number, top: number, w: number, h: number, edges: number[]) => {
+    doc.rect(x, top, w, h);
+    for (const e of edges) doc.line(e, top, e, top + h);
+  };
+
+  put.size(9);
+  doc.setFont("helvetica", "bold");
+  put(statement.heading, LEFT + 3, 47);
+  doc.setLineWidth(0.6);
+  doc.line(LEFT + 3, 48.5, LEFT + 3 + doc.getTextWidth(statement.heading), 48.5);
+  doc.setFont("helvetica", "normal");
+  put.size(6.5);
+  put(statement.allocationBasis, right, 47, "right", right - 260);
+
+  // --- The claim list ---
+  const ROW = 7.6;
+  doc.setLineWidth(0.4);
+  const deptEdges = statement.columns.map((_, i) => dept(i));
+  const listEdges = [LIST[1], LIST[3], LIST[4], LIST[5], LIST[6], ...deptEdges];
+  let top = 51;
+  box(LEFT, top, right - LEFT, ROW, listEdges);
+  put("Claim to", (LIST[0] + LIST[1]) / 2, top + 5.6, "center");
+  put("Claim amount (JPY)", (LIST[1] + LIST[3]) / 2, top + 5.6, "center");
+  put("Total", (LIST[3] + LIST[4]) / 2, top + 5.6, "center");
+  put("Ratio (A)", (LIST[4] + LIST[5]) / 2, top + 5.6, "center");
+  put("Ratio (B)", (LIST[5] + LIST[6]) / 2, top + 5.6, "center");
+  statement.columns.forEach((c, i) => put(`(${c.basis ?? "A"})${c.name}`, dept(i) + colW / 2, top + 5.6, "center", colW - 2));
+  top += ROW;
+  for (const line of statement.summary) {
+    box(LEFT, top, right - LEFT, ROW, listEdges);
+    const base = top + 5.6;
+    put(line.label, LIST[0] + 2, base);
+    put(yenOf(line.amount), LIST[2] - 2, base, "right");
+    put(`=  ${statement.factor}  \u00d7`, LIST[2] + 4, base);
+    put(formatAmount(line.base ?? 0, 0), LIST[4] - 1.5, base, "right");
+    put(ratio(line.ratio), LIST[5] - 1.5, base, "right");
+    put(ratio(line.ratioB), LIST[6] - 1.5, base, "right");
+    (line.parts ?? []).forEach((a, i) => put(formatAmount(a, 0), dept(i) + colW - 1.5, base, "right", colW - 3));
+    top += ROW;
+  }
+  box(LEFT, top, right - LEFT, ROW + 1, listEdges);
+  const sumOf = (pick: (l: Statement["summary"][number]) => number | null | undefined) =>
+    statement.summary.reduce((a, l) => a + (pick(l) ?? 0), 0);
+  put("Total", (LIST[0] + LIST[1]) / 2, top + 6, "center");
+  put(yenOf(sumOf((l) => l.amount)), LIST[2] - 2, top + 6, "right");
+  put(formatAmount(statement.total, 0), LIST[4] - 1.5, top + 6, "right");
+  put(ratio(sumOf((l) => l.ratio)), LIST[5] - 1.5, top + 6, "right");
+  put(ratio(sumOf((l) => l.ratioB)), LIST[6] - 1.5, top + 6, "right");
+  statement.columnTotals.forEach((t, i) => put(formatAmount(t, 0), dept(i) + colW - 1.5, top + 6, "right", colW - 3));
+  top += ROW + 1 + 9;
+
+  // --- The A/C table: months and cost centres, department names, then the totals ---
+  const acEdges = [AC[1], AC[3], AC[4], ...deptEdges];
+  const monthRow = (label: string, value: string) => {
+    box(LEFT, top, AC[2] - 60 - LEFT, ROW, [AC[1]]);
+    put(label, (LEFT + AC[1]) / 2, top + 5.6, "center");
+    put(value, (AC[1] + AC[2] - 60) / 2, top + 5.6, "center");
+  };
+  monthRow("Claim month", statement.claimMonth);
+  statement.columns.forEach((c, i) => {
+    doc.rect(dept(i), top, colW, ROW);
+    put(c.code, dept(i) + colW / 2, top + 5.6, "center", colW - 2);
+  });
+  top += ROW;
+  monthRow("Expense of", statement.spanLabel);
+  put("Unit : JPY", AC[3] - 2, top + 5.6, "right");
+  box(AC[3], top, right - AC[3], ROW, [AC[4], ...deptEdges]);
+  put("Total", (AC[3] + AC[4]) / 2, top + 5.6, "center");
+  statement.columns.forEach((c, i) => put(c.name, dept(i) + colW / 2, top + 5.6, "center", colW - 2));
+  top += ROW;
+  box(LEFT, top, right - LEFT, ROW, [AC[2], ...acEdges]);
+  put("S4_A/C Code", (AC[0] + AC[1]) / 2, top + 5.6, "center");
+  put("A/C Name (EN)", (AC[1] + AC[2]) / 2, top + 5.6, "center");
+  put("A/C Name (JP)", (AC[2] + AC[3]) / 2, top + 5.6, "center");
+  put(formatAmount(statement.total, 0), AC[4] - 1.5, top + 5.6, "right");
+  statement.columnTotals.forEach((t, i) => put(formatAmount(t, 0), dept(i) + colW - 1.5, top + 5.6, "right", colW - 3));
+  top += ROW;
+
+  // As tall as the sample's, or squeezed so that every row stays on the page.
+  const rowH = Math.min(ROW, (PAGE_W - 30 - top) / statement.rows.length);
+  for (const row of statement.rows) {
+    box(LEFT, top, right - LEFT, rowH, [AC[2], ...acEdges]);
+    const base = top + rowH * 0.74;
+    put(row.code, AC[1] - 1.5, base, "right");
+    put(row.nameEn, AC[1] + 1.5, base, "left", AC[2] - AC[1] - 3);
+    put(row.nameJp, AC[2] + 1.5, base, "left", AC[3] - AC[2] - 3);
+    put(formatAmount(row.total, 0), AC[4] - 1.5, base, "right");
+    row.amounts.forEach((a, i) => put(formatAmount(a, 0), dept(i) + colW - 1.5, base, "right", colW - 3));
+    top += rowH;
+  }
 }
 
 /**

@@ -222,7 +222,7 @@ export default function AdminCustomersPage() {
         `Filled in from ${source}. Check every field, then Save.`,
         `The code "${read.customer.code}" is taken from the Trading Partner ID. It must be the label in the Excel sheet's "Claim to" column, which can differ (HMSJ is HOMS-J there).`,
         ...(read.invoiceType
-          ? [`Default title for ${INVOICE_TYPES[read.invoiceType].label}: ${read.customer.defaultTitles[read.invoiceType]}, as on the PDF. The other kind starts as INVOICE.`]
+          ? [`Default title for ${INVOICE_TYPES[read.invoiceType].label}: ${read.customer.defaultTitles[read.invoiceType]}, as on the PDF. The other kinds start as INVOICE.`]
           : []),
         ...read.warnings,
       ]);

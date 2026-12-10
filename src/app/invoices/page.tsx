@@ -472,7 +472,9 @@ export default function Page() {
                 {!canBuild && !building && (
                   <span className="text-xs text-slate-500 dark:text-slate-400">
                     {issuedDone
-                      ? "Issued. No mail has been sent yet - send the notices in step 3 below."
+                      ? notifyItems.length > 0
+                        ? "Issued. No mail has been sent yet - send the notices in step 3 below."
+                        : "Issued. Notices can be sent from Saved invoices below."
                       : !date
                       ? "Enter the invoice date."
                       : "No row has a registered customer."}
@@ -484,7 +486,7 @@ export default function Page() {
 
           {notifyItems.length > 0 && (
             <div ref={notifyRef} className="scroll-mt-20">
-              <NotifyPanel key={notifyItems.map((i) => i.invoice.id).join()} items={notifyItems} customers={customerData?.customers ?? []} />
+              <NotifyPanel key={notifyItems.map((i) => i.invoice.id).join()} items={notifyItems} customers={customerData?.customers ?? []} onClose={() => setNotifyItems([])} />
             </div>
           )}
 

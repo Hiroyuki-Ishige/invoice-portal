@@ -115,6 +115,7 @@ export const signedAmount = (title: InvoiceTitle, amount: number): number => (ti
 export const INVOICE_TYPES = {
   expense: { label: "Expenses" },
   "patent-rd": { label: "Patent & R&D" },
+  ga: { label: "Expenses (GA)" },
 } as const;
 export type InvoiceType = keyof typeof INVOICE_TYPES;
 export const INVOICE_TYPE_KEYS = Object.keys(INVOICE_TYPES) as InvoiceType[];
