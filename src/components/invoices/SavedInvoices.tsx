@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail, Search } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { mayCancelInvoices } from "@/lib/types/user-profile";
@@ -25,6 +25,10 @@ const SORTS = {
   amount: { label: "Amount", compare: (a: SavedInvoice, b: SavedInvoice) => a.total - b.total },
 };
 type SortKey = keyof typeof SORTS;
+
+/** The look the search box and the sort control share. */
+const TOOL =
+  "h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#2D2A28] dark:text-white focus-within:border-[#0057BC] dark:focus-within:border-[#00A3DE] transition-colors duration-300 ease-in-out";
 
 function byText(a: string, b: string) {
   return a.localeCompare(b, "en", { numeric: true });
@@ -224,14 +228,44 @@ export function SavedInvoices() {
     <GlassCard className="p-4 md:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">Saved invoices</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            className={FIELD}
-            placeholder="Search number or customer"
-            aria-label="Search invoices"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            <input
+              className={`${TOOL} w-full pl-9 pr-3 placeholder:text-slate-400`}
+              placeholder="Search number or customer"
+              aria-label="Search invoices"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {/* One control: what to sort by, and which way. */}
+          <div className={`${TOOL} flex items-center`}>
+            <div className="relative h-full">
+              <select
+                aria-label="Sort by"
+                className="h-full appearance-none rounded-l-xl bg-transparent pl-3 pr-8 outline-none focus-visible:ring-2 focus-visible:ring-[#0057BC]/40"
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
+              >
+                {Object.entries(SORTS).map(([key, { label }]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            </div>
+            <button
+              type="button"
+              onClick={() => setAscending((v) => !v)}
+              aria-label={ascending ? "Ascending - switch to descending" : "Descending - switch to ascending"}
+              title={ascending ? "Ascending" : "Descending"}
+              className="flex h-full w-9 items-center justify-center rounded-r-xl border-l border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-300 ease-in-out"
+            >
+              {ascending ? <ArrowUp className="h-4 w-4" aria-hidden="true" /> : <ArrowDown className="h-4 w-4" aria-hidden="true" />}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -300,29 +334,8 @@ export function SavedInvoices() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
-        <label htmlFor="invoice-sort" className="text-slate-500 dark:text-slate-400">
-          Sort by
-        </label>
-        <select id="invoice-sort" className={FIELD} value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)}>
-          {Object.entries(SORTS).map(([key, { label }]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={() => setAscending((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-900 dark:border-slate-300 bg-white dark:bg-slate-900 text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-300 ease-in-out"
-        >
-          {ascending ? <ArrowUp className="w-4 h-4" aria-hidden="true" /> : <ArrowDown className="w-4 h-4" aria-hidden="true" />}
-          {ascending ? "Ascending" : "Descending"}
-        </button>
-      </div>
-
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-sm">
+        <table className="w-full min-w-[880px] text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
               <th className="py-2 pr-2 w-8">
@@ -370,10 +383,10 @@ export function SavedInvoices() {
                     />
                   )}
                 </td>
-                <td className="py-2 pr-3 font-medium tabular-nums text-[#2D2A28] dark:text-white">{invoice.number}</td>
+                <td className="py-2 pr-3 font-medium tabular-nums whitespace-nowrap text-[#2D2A28] dark:text-white">{invoice.number}</td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName}</td>
-                <td className="py-2 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
+                <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                   {localStamp(invoice.createdOn) || "-"}
                 </td>
@@ -386,7 +399,7 @@ export function SavedInvoices() {
                         ? "bg-[#0057BC]/10 text-[#0057BC] border-[#0057BC]/30 dark:bg-[#00A3DE]/15 dark:text-[#00A3DE] dark:border-[#00A3DE]/40"
                         : "bg-white text-[#2D2A28] border-[#2D2A28]/40 dark:bg-transparent dark:text-slate-300 dark:border-slate-500"
                     }`}
-                  >
+                 >
                     {STATUS_LABELS[invoice.status]}
                   </span>
                 </td>
@@ -394,35 +407,39 @@ export function SavedInvoices() {
                   <button
                     type="button"
                     onClick={() => download(invoice, "preview")}
+                    title="Preview"
                     disabled={busyId === invoice.id}
                     className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                  >
+                 >
                     <FileSearch className="w-4 h-4" />
-                    Preview
+                    <span className="sr-only xl:not-sr-only">Preview</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => download(invoice)}
+                    title="PDF"
                     disabled={busyId === invoice.id}
                     className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                  >
+                 >
                     {busyId === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                    PDF
+                    <span className="sr-only xl:not-sr-only">PDF</span>
                   </button>
                   {canCancel && invoice.status === "issued" && (
                     <button
                       type="button"
                       onClick={() => prepareNotice(new Set([invoice.id]), invoice.id)}
+                    title="Send completion notice"
                       disabled={preparing !== null || sendingNotice}
                       className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                    >
+                   >
                       {preparing === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-                      Send
+                      <span className="sr-only xl:not-sr-only">Send</span>
                     </button>
                   )}
                   {canCancel && invoice.status === "issued" && (
                     <button
                       type="button"
+                      title="Cancel this invoice"
                       onClick={() => {
                         setCancelling(invoice);
                         setReason("");
@@ -430,9 +447,9 @@ export function SavedInvoices() {
                       }}
                       disabled={sendingNotice}
                       className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
-                    >
+                   >
                       <Ban className="w-4 h-4" />
-                      Cancel
+                      <span className="sr-only xl:not-sr-only">Cancel</span>
                     </button>
                   )}
                 </td>
