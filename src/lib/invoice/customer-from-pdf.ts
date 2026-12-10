@@ -75,6 +75,7 @@ const NUMBER = /\bNO\.?\s*:\s*([A-Z0-9][A-Z0-9-]*)/i;
 function invoiceTypeOf(lines: string[]): InvoiceType | null {
   if (lines.some((l) => /reimbursement/i.test(l))) return "expense";
   if (lines.some((l) => /patent administration|delegation of technology development/i.test(l))) return "patent-rd";
+  if (lines.some((l) => /general administration/i.test(l))) return "ga";
   return null;
 }
 

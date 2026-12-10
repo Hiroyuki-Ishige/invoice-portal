@@ -1,13 +1,14 @@
 import type { InvoiceTitle } from "../../src/lib/invoice/invoice-record";
 import type { ParsedClaim } from "../../src/lib/invoice/claim-sheet";
 import type { ParsedPatentRd } from "../../src/lib/invoice/patent-sheet";
+import type { ParsedGa } from "../../src/lib/invoice/ga-sheet";
 import type { TaskExpect } from "./expect";
 import type { ParsedRdReimbursement } from "../../src/lib/invoice/rd-reimbursement-sheet";
 
 export interface EvalTask {
   name: string;
   /** Which screen's workbook this is - also which of the customer's default titles applies. */
-  kind: "expense" | "patent-rd";
+  kind: "expense" | "patent-rd" | "ga";
   /** The made-up workbooks, run in this order. Running numbers carry on from one to the next within a fiscal year. */
   inputs: () => Promise<Array<{ label: string; file: ArrayBuffer }>>;
   /** The running number the first invoice of each fiscal year takes. */
@@ -42,7 +43,7 @@ export interface InputResult {
   label: string;
   /** The reader's refusal, when it refused the workbook. */
   error: string | null;
-  parsed: ParsedClaim | ParsedPatentRd | null;
+  parsed: ParsedClaim | ParsedPatentRd | ParsedGa | null;
   /** The expenses workbook's `請求_立替研究` sheet, when it has one with something to claim. */
   rd: ParsedRdReimbursement | null;
   invoices: IssuedInvoice[];

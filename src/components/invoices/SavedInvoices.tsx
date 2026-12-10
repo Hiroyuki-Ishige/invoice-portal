@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { Archive, Ban, ChevronDown, Download, FileSearch, Loader2, Mail } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { mayCancelInvoices } from "@/lib/types/user-profile";
@@ -14,6 +14,21 @@ import { NotifyPanel, type NotifyItem } from "./NotifyPanel";
 
 /** What the PDF prints when a saved invoice has no line to read the description from. */
 const FALLBACK_DESCRIPTION = "Reimbursement for the expense";
+
+/** What the lists can be ordered by. Numbers compare as numbers: -99 comes before -100. */
+const SORTS = {
+  number: { label: "Number", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.number, b.number) },
+  title: { label: "Title", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.title, b.title) },
+  customer: { label: "Customer", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.customerName, b.customerName) },
+  date: { label: "Date", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.invoiceDate, b.invoiceDate) },
+  created: { label: "Created", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.createdOn ?? "", b.createdOn ?? "") },
+  amount: { label: "Amount", compare: (a: SavedInvoice, b: SavedInvoice) => a.total - b.total },
+};
+type SortKey = keyof typeof SORTS;
+
+function byText(a: string, b: string) {
+  return a.localeCompare(b, "en", { numeric: true });
+}
 
 interface InvoiceListResponse {
   invoices: SavedInvoice[];
@@ -46,14 +61,30 @@ export function SavedInvoices() {
   const { data: customerData } = useSWR("/api/customers", customersFetcher, { revalidateOnFocus: false });
   /** Invoices ticked for a completion notice, and what the notice panel was prepared with. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [preparing, setPreparing] = useState(false);
+  /** Which notice is being prepared: one row's id, or "selected" for the ticked ones. */
+  const [preparing, setPreparing] = useState<string | null>(null);
   const [notifyItems, setNotifyItems] = useState<NotifyItem[] | null>(null);
+  const notifyRef = useRef<HTMLDivElement>(null);
+  /**
+   * Mails are going out. Opening another notice or cancelling would rebuild or close the panel while its
+   * loop carries on, and the new one would show every company as not sent - a second mail to each.
+   */
+  const [sendingNotice, setSendingNotice] = useState(false);
+  /* The panel opens above the list, which may be a screen or more away from the row pressed. */
+  useEffect(() => {
+    if (notifyItems) notifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [notifyItems]);
+  /** The order of both lists. Newest number first, as they have always read. */
+  const [sortKey, setSortKey] = useState<SortKey>("number");
+  const [ascending, setAscending] = useState(false);
 
   const needle = query.trim().toLowerCase();
   const matches = (i: SavedInvoice) =>
     !needle || i.number.toLowerCase().includes(needle) || i.customerName.toLowerCase().includes(needle) || i.customerCode.toLowerCase().includes(needle);
-  const shown = (data?.invoices ?? []).filter(matches);
-  const cancelledShown = (cancelledData?.invoices ?? []).filter(matches);
+  /* The direction turns the chosen column only; equal rows stay newest number first. */
+  const inOrder = (a: SavedInvoice, b: SavedInvoice) => SORTS[sortKey].compare(a, b) * (ascending ? 1 : -1) || byText(b.number, a.number);
+  const shown = (data?.invoices ?? []).filter(matches).sort(inOrder);
+  const cancelledShown = (cancelledData?.invoices ?? []).filter(matches).sort(inOrder);
 
   const notifiable = shown.filter((i) => i.status === "issued");
   const allTicked = notifiable.length > 0 && notifiable.every((i) => selected.has(i.id));
@@ -65,11 +96,11 @@ export function SavedInvoices() {
       return next;
     });
 
-  /** Read each ticked invoice's line, so the mail can say what it was for and its PDF can be rebuilt. */
-  async function prepareNotice() {
-    const picked = (data?.invoices ?? []).filter((i) => selected.has(i.id) && i.status === "issued");
+  /** Read the line of each invoice asked for (the ticked ones, or one row's), so the mail can say what it was for and its PDF can be rebuilt. */
+  async function prepareNotice(ids: Set<string>, from: string) {
+    const picked = (data?.invoices ?? []).filter((i) => ids.has(i.id) && i.status === "issued");
     if (picked.length === 0) return;
-    setPreparing(true);
+    setPreparing(from);
     setMessage("");
     try {
       const items = await Promise.all(
@@ -86,7 +117,7 @@ export function SavedInvoices() {
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "The invoices could not be read.");
     } finally {
-      setPreparing(false);
+      setPreparing(null);
     }
   }
 
@@ -178,6 +209,8 @@ export function SavedInvoices() {
       if (!response.ok) throw new Error(result.error || "The invoice could not be cancelled.");
       setCancelling(null);
       setReason("");
+      // An open notice may name the invoice just cancelled.
+      setNotifyItems(null);
       // It leaves the issued list and joins the cancelled box.
       await Promise.all([mutate(ISSUED_INVOICES_KEY), mutate(CANCELLED_INVOICES_KEY)]);
     } catch (e) {
@@ -218,11 +251,11 @@ export function SavedInvoices() {
           <span className="text-[#2D2A28] dark:text-white">{selected.size} selected</span>
           <button
             type="button"
-            onClick={prepareNotice}
-            disabled={preparing}
+            onClick={() => prepareNotice(selected, "selected")}
+            disabled={preparing !== null || sendingNotice}
             className="inline-flex items-center gap-1.5 text-[#0057BC] dark:text-[#00A3DE] font-medium hover:underline disabled:opacity-50"
           >
-            {preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+            {preparing === "selected" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
             Send completion notice
           </button>
           {canCancel && (
@@ -233,7 +266,7 @@ export function SavedInvoices() {
                 setReason("");
                 setMessage("");
               }}
-              disabled={pickedIssued.length === 0}
+              disabled={pickedIssued.length === 0 || sendingNotice}
               className="inline-flex items-center gap-1.5 text-red-600 dark:text-red-400 font-medium hover:underline disabled:opacity-40 disabled:no-underline"
             >
               <Ban className="w-4 h-4" />
@@ -246,15 +279,50 @@ export function SavedInvoices() {
               setSelected(new Set());
               setNotifyItems(null);
             }}
-            className="ml-auto text-slate-500 dark:text-slate-400 hover:underline"
+            disabled={sendingNotice}
+            className="ml-auto text-slate-500 dark:text-slate-400 hover:underline disabled:opacity-40 disabled:no-underline"
           >
             Clear
           </button>
         </div>
       )}
 
+      {notifyItems && (
+        <div ref={notifyRef} className="scroll-mt-20">
+          <NotifyPanel
+            key={notifyItems.map((i) => i.invoice.id).join()}
+            title="Send completion notice"
+            items={notifyItems}
+            customers={customerData?.customers ?? []}
+            onClose={() => setNotifyItems(null)}
+            onBusyChange={setSendingNotice}
+          />
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+        <label htmlFor="invoice-sort" className="text-slate-500 dark:text-slate-400">
+          Sort by
+        </label>
+        <select id="invoice-sort" className={FIELD} value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)}>
+          {Object.entries(SORTS).map(([key, { label }]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => setAscending((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-900 dark:border-slate-300 bg-white dark:bg-slate-900 text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-300 ease-in-out"
+        >
+          {ascending ? <ArrowUp className="w-4 h-4" aria-hidden="true" /> : <ArrowDown className="w-4 h-4" aria-hidden="true" />}
+          {ascending ? "Ascending" : "Descending"}
+        </button>
+      </div>
+
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[920px] text-sm">
+        <table className="w-full min-w-[980px] text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
               <th className="py-2 pr-2 w-8">
@@ -344,12 +412,24 @@ export function SavedInvoices() {
                   {canCancel && invoice.status === "issued" && (
                     <button
                       type="button"
+                      onClick={() => prepareNotice(new Set([invoice.id]), invoice.id)}
+                      disabled={preparing !== null || sendingNotice}
+                      className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                    >
+                      {preparing === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+                      Send
+                    </button>
+                  )}
+                  {canCancel && invoice.status === "issued" && (
+                    <button
+                      type="button"
                       onClick={() => {
                         setCancelling(invoice);
                         setReason("");
                         setMessage("");
                       }}
-                      className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline"
+                      disabled={sendingNotice}
+                      className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
                     >
                       <Ban className="w-4 h-4" />
                       Cancel
@@ -368,15 +448,6 @@ export function SavedInvoices() {
           </tbody>
         </table>
       </div>
-      {notifyItems && (
-        <NotifyPanel
-          key={notifyItems.map((i) => i.invoice.id).join()}
-          title="Send completion notice"
-          items={notifyItems}
-          customers={customerData?.customers ?? []}
-          onClose={() => setNotifyItems(null)}
-        />
-      )}
       {data?.truncated && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Showing the newest {data.limit} issued invoices. Search by number or customer to find an older one.

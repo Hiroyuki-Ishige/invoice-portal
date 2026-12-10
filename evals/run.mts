@@ -23,6 +23,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ClaimSheetError, parseClaimSheet, statementFor } from "../src/lib/invoice/claim-sheet";
 import { parsePatentRdWorkbook } from "../src/lib/invoice/patent-sheet";
+import { GA_DESCRIPTION, parseGaWorkbook } from "../src/lib/invoice/ga-sheet";
 import { RD_DESCRIPTION, parseRdReimbursementSheet, type ParsedRdReimbursement } from "../src/lib/invoice/rd-reimbursement-sheet";
 import { documentAmount, titleForClaim, validateIssueRequest } from "../src/lib/invoice/invoice-record";
 import type { Statement } from "../src/lib/invoice/statement-record";
@@ -84,7 +85,12 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
     let parsed;
     let rd: ParsedRdReimbursement | null = null;
     try {
-      parsed = task.kind === "expense" ? await parseClaimSheet(input.file) : await parsePatentRdWorkbook(input.file);
+      parsed =
+        task.kind === "expense"
+          ? await parseClaimSheet(input.file)
+          : task.kind === "ga"
+            ? await parseGaWorkbook(input.file)
+            : await parsePatentRdWorkbook(input.file);
       if (task.kind === "expense") {
         // As /invoices: the R&D reimbursement sheet is optional, and its problem does not stop the expenses.
         try {
@@ -102,7 +108,9 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
     result.rd = rd;
     const claim = parsed;
     const items: Item[] =
-      "description" in (parsed.lines[0] ?? {}) || task.kind === "patent-rd"
+      task.kind === "ga"
+        ? (parsed.lines as Array<Omit<Item, "description">>).map((l) => ({ ...l, description: GA_DESCRIPTION }))
+        : "description" in (parsed.lines[0] ?? {}) || task.kind === "patent-rd"
         ? (parsed.lines as Array<Item & { statement?: Statement }>).map((l) => ({ ...l, statement: l.statement ?? null }))
         : [
             ...parsed.lines.map((l) => ({

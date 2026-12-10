@@ -8,6 +8,9 @@
  *   code (`Expenses paid by HOYA_202610`) - the same page behind every expense invoice of the month.
  * - Patent and Patent (New Business) (sheet `請求_特許`): the claim list of the companies sharing the
  *   cost (1.05 x each one's allocated part, with its ratio), then the A/C table of the IP team.
+ * - General administration (sheet `請求` of `間接費請求計算`): the claim list with each company's share of
+ *   every department (1.05 x their sum), then an amount per department per A/C code
+ *   (`General Administration Fees_202611`) - the same page behind every invoice of the month.
  *
  * Saved on the invoice header as JSON (`hi_statement`), because the app keeps no PDF files: the
  * document is drawn again from what was saved, and page 2 must come back with page 1. One file
@@ -25,6 +28,8 @@ export interface StatementColumn {
   name: string;
   /** The cost centre under the name; empty when the sheet has none. */
   code: string;
+  /** `ga` only: which ratio shares this department out. */
+  basis?: "A" | "B";
 }
 
 /** One A/C-code row. */
@@ -52,8 +57,12 @@ export interface StatementSummaryLine {
   note: string;
   /** `allocation` only: the allocated part the amount is `factor` x of; `null` for a company with nothing this month. */
   base: number | null;
-  /** `allocation` only: the company's share, `0.393` for 39.3%. */
+  /** `allocation` only: the company's share, `0.393` for 39.3%. `ga`: its Ratio (A). */
   ratio: number | null;
+  /** `ga` only: Ratio (B). */
+  ratioB?: number | null;
+  /** `ga` only: the company's part of each department, one per column; `base` is their sum. */
+  parts?: number[];
 }
 
 /**
@@ -65,8 +74,10 @@ export interface StatementSummaryLine {
  *   this company is.
  * - `allocation`: the claim list of the companies sharing one cost (`factor` x each one's part of
  *   the table's total, by `ratio`), then the A/C table (patent). This invoice is its company's line.
+ * - `ga`: as `allocation`, but each department is shared out by one of two ratios, and the claim list
+ *   shows each company's part of every department.
  */
-export type StatementLayout = "account" | "department" | "companies" | "allocation";
+export type StatementLayout = "account" | "department" | "companies" | "allocation" | "ga";
 
 export interface Statement {
   layout: StatementLayout;
@@ -90,9 +101,9 @@ export interface Statement {
   total: number;
   /** The `※...` line under the table; empty for none. */
   footnote: string;
-  /** `companies` and `allocation`: the claim list, in the sheet's order. */
+  /** `companies`, `allocation` and `ga`: the claim list, in the sheet's order. */
   summary: StatementSummaryLine[];
-  /** `allocation` only: what the ratios are based on (`Based on shipping quantity of 2026/3Q Budget`). */
+  /** `allocation` and `ga`: what the ratios are based on (`Based on shipping quantity of 2026/3Q Budget`). */
   allocationBasis: string;
 }
 
@@ -111,8 +122,14 @@ export type StatementValidation = { ok: true; value: Statement } | { ok: false; 
 const isYen = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && Math.abs(v) <= 99_999_999_999;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-/** A claim-list label without its footnote mark: `HOMS※` -> `HOMS`. */
-export const summaryCode = (label: string) => label.replace(/※/g, "").trim().toLowerCase();
+/**
+ * A company label as typed, with full/half width and the kinds of dash made the same:
+ * `ＨＯＭＳ－Ｊ　` -> `HOMS-J`. A footnote mark (`※`) stays.
+ */
+export const typedLabel = (label: string) => label.normalize("NFKC").replace(/[\u2010-\u2015\u2212]/g, "-").trim();
+
+/** A claim-list label as the key it is compared by: `ＨＯＭＳ※` -> `homs`. */
+export const summaryCode = (label: string) => typedLabel(label).replace(/※/g, "").trim().toLowerCase();
 
 /**
  * The Claim amount from the table's total - `factor x total`, to the yen. Rounded half away from
@@ -138,7 +155,7 @@ export function validateStatement(raw: unknown, amount: number, claimTo: string)
   const claimMonth = str(r.claimMonth);
   if (!/^\d{4}\/\d{2}$/.test(claimMonth)) return { ok: false, error: "The statement's claim month is not valid." };
   const layout: StatementLayout =
-    r.layout === "companies" || r.layout === "department" || r.layout === "account" || r.layout === "allocation"
+    r.layout === "companies" || r.layout === "department" || r.layout === "account" || r.layout === "allocation" || r.layout === "ga"
       ? r.layout
       : Array.isArray(r.columns) && r.columns.length > 0
         ? "department"
@@ -157,7 +174,8 @@ export function validateStatement(raw: unknown, amount: number, claimTo: string)
   if (rawColumns.length > STATEMENT_LIMITS.columns) return { ok: false, error: "The statement has too many columns." };
   const columns: StatementColumn[] = rawColumns.map((c) => {
     const col = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
-    return { name: str(col.name, STATEMENT_LIMITS.name), code: str(col.code, STATEMENT_LIMITS.code) };
+    const basis: Pick<StatementColumn, "basis"> = layout === "ga" && (col.basis === "A" || col.basis === "B") ? { basis: col.basis } : {};
+    return { name: str(col.name, STATEMENT_LIMITS.name), code: str(col.code, STATEMENT_LIMITS.code), ...basis };
   });
 
   if (!Array.isArray(r.rows) || r.rows.length === 0 || r.rows.length > STATEMENT_LIMITS.rows) {
@@ -193,30 +211,44 @@ export function validateStatement(raw: unknown, amount: number, claimTo: string)
   const total = sum(rows.map((row) => row.total));
   if (r.total !== total) return { ok: false, error: "The statement rows do not add up to its total." };
 
-  const listed = layout === "companies" || layout === "allocation";
+  /** Each company claims `factor` x its allocated part of the table. */
+  const shared = layout === "allocation" || layout === "ga";
+  const listed = layout === "companies" || shared;
   const rawSummary = listed && Array.isArray(r.summary) ? r.summary : [];
   if (rawSummary.length > STATEMENT_LIMITS.columns) return { ok: false, error: "The statement's claim list is too long." };
   const summary: StatementSummaryLine[] = [];
   for (const item of rawSummary) {
     const line = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
     if (!isYen(line.amount)) return { ok: false, error: "A line of the statement's claim list is not whole yen." };
-    const base = layout === "allocation" && isYen(line.base) ? line.base : null;
-    const ratio = layout === "allocation" && typeof line.ratio === "number" && line.ratio >= 0 && line.ratio <= 1 ? line.ratio : null;
-    summary.push({ label: str(line.label, STATEMENT_LIMITS.code), amount: line.amount, note: str(line.note, STATEMENT_LIMITS.name), base, ratio });
+    const base = shared && isYen(line.base) ? line.base : null;
+    const share = (v: unknown) => (shared && typeof v === "number" && v >= 0 && v <= 1 ? v : null);
+    const label = str(line.label, STATEMENT_LIMITS.code);
+    let byColumn: Pick<StatementSummaryLine, "ratioB" | "parts"> = {};
+    if (layout === "ga") {
+      const parts = Array.isArray(line.parts) ? line.parts : [];
+      if (parts.length !== columns.length || !parts.every(isYen) || sum(parts) !== base) {
+        return { ok: false, error: `${label}: the department parts do not add up to the allocated total.` };
+      }
+      byColumn = { ratioB: share(line.ratioB), parts: parts as number[] };
+    }
+    summary.push({ label, amount: line.amount, note: str(line.note, STATEMENT_LIMITS.name), base, ratio: share(line.ratio), ...byColumn });
   }
   const codes = summary.map((l) => summaryCode(l.label));
   if (new Set(codes).size !== codes.length) return { ok: false, error: "The statement's claim list names a company twice." };
-  const own = summary.find((l) => summaryCode(l.label) === claimTo.trim().toLowerCase());
+  const own = summary.find((l) => summaryCode(l.label) === summaryCode(claimTo));
   if (layout === "companies") {
     // The whole month on one page: the list adds up to the table, and this company's line is this invoice.
     if (sum(summary.map((l) => l.amount)) !== total) return { ok: false, error: "The statement's claim list does not add up to its table." };
-  } else if (layout === "allocation") {
+  } else if (shared) {
     // The parts add up to the table; each claim is factor x its part, to the yen (Excel rounds the
     // unrounded share, so a claim can be 1 yen off the rounded part times the factor).
     if (factor === null) return { ok: false, error: "The statement has no multiplier for its allocation." };
     if (sum(summary.map((l) => l.base ?? 0)) !== total) return { ok: false, error: "The allocated parts do not add up to the statement's table." };
     const off = summary.find((l) => Math.abs(l.amount - (l.base ?? 0) * factor) > 1);
     if (off) return { ok: false, error: `${off.label}: ${yen(off.amount)} is not ${factor} x ${yen(off.base ?? 0)}.` };
+    if (layout === "ga" && columnTotals.some((t, i) => sum(summary.map((l) => l.parts![i])) !== t)) {
+      return { ok: false, error: "A department's shares do not add up to its column of the table." };
+    }
   } else if (claimFromBase(total, factor) !== amount) {
     return { ok: false, error: `The statement total (${yen(total)}${factor ? ` x ${factor}` : ""}) is not the invoice amount (${yen(amount)}).` };
   }
@@ -239,7 +271,7 @@ export function validateStatement(raw: unknown, amount: number, claimTo: string)
     total,
     footnote: str(r.footnote),
     summary,
-    allocationBasis: layout === "allocation" ? str(r.allocationBasis) : "",
+    allocationBasis: shared ? str(r.allocationBasis) : "",
   };
   if (JSON.stringify(value).length > STATEMENT_LIMITS.json) return { ok: false, error: "The statement is too long to save." };
   return { ok: true, value };

@@ -6,14 +6,14 @@
 import type { Customer } from "../../src/lib/invoice/customer-record";
 import type { InvoiceTitle } from "../../src/lib/invoice/invoice-record";
 
-const fake = (code: string, name: string, expense: InvoiceTitle, patentRd: InvoiceTitle): Customer => ({
+const fake = (code: string, name: string, expense: InvoiceTitle, patentRd: InvoiceTitle, ga: InvoiceTitle = "INVOICE"): Customer => ({
     id: `00000000-0000-0000-0000-${code.replace(/[^A-Z0-9]/g, "").padEnd(12, "0").slice(0, 12)}`,
     code,
     name,
     addressLines: [`${code} Example Street 1, Sample Industrial Park,`, "Example City 00000, Testland"],
     tradingPartnerId: `${code}(ex-Z000)`,
     paymentTerms: "Bank Transfer",
-    defaultTitles: { expense, "patent-rd": patentRd },
+    defaultTitles: { expense, "patent-rd": patentRd, ga },
     notifyTo: [],
     notifyCc: [],
 });
@@ -24,5 +24,5 @@ export const EVAL_CUSTOMERS: Customer[] = [
   fake("HOMS-J", "EXAMPLE MEMORY TEST Japan Branch", "INVOICE", "INVOICE"),
   fake("HOMT", "EXAMPLE MEMORY TECH TEST", "INVOICE", "INVOICE"),
   fake("HOGV2", "EXAMPLE GLASS TEST VIETNAM II", "INVOICE", "INVOICE"),
-  fake("HLAO", "EXAMPLE LAOS TEST CO", "INVOICE", "DEBIT NOTE"),
+  fake("HLAO", "EXAMPLE LAOS TEST CO", "INVOICE", "DEBIT NOTE", "DEBIT NOTE"),
 ];

@@ -39,6 +39,21 @@ body {
   color: var(--foreground);
 }
 
+/*
+ * Every button that can be pressed shows the pointer. Tailwind v4's preflight
+ * leaves buttons on the default arrow. In `base` so that a utility on one
+ * button (`disabled:cursor-not-allowed`, `disabled:cursor-wait`) still wins.
+ */
+@layer base {
+  :is(button, [role="button"], summary, input[type="button"], input[type="submit"], input[type="reset"]):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  input[type="file"]:not(:disabled)::file-selector-button {
+    cursor: pointer;
+  }
+}
+
 /* Dashboard fade-in animation (syncs with 2s scroll) */
 @keyframes fadeInUp {
   0% {
