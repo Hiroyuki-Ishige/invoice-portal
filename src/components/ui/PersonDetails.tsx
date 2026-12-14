@@ -17,8 +17,8 @@
  * stored with it (rule 9); neither is typed.
  */
 
-import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Mail, User } from "lucide-react";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 
 /**
  * Copy one value to the clipboard, and say for two seconds that it worked.
@@ -28,30 +28,13 @@ import { Check, Copy, Mail, User } from "lucide-react";
  * second one - which is how this whole file came to exist.
  */
 export function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Denied clipboard permission, or an insecure origin. Nothing useful to
-      // do beyond leaving the value on screen to select by hand.
-      console.warn("[PersonDetails] Clipboard write was refused");
-    }
-  };
+  const { state, copy } = useCopyToClipboard();
+  const copied = state === "copied";
 
   return (
     <button
       type="button"
-      onClick={copy}
+      onClick={() => copy(value)}
       title={copied ? "Copied" : `Copy ${label}`}
       aria-label={copied ? "Copied" : `Copy ${label}`}
       className="shrink-0 p-1 rounded text-slate-400 hover:text-[#0057BC] hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors duration-300"

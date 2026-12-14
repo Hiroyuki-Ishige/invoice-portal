@@ -62,6 +62,7 @@ Dataverse の権限が足りなければ書き込みは 403 で止まる。
    - **Register & Send Invitation**: 登録して、招待メールを送る。
    - **Register**: 登録だけ。メールは送らない。あとで All Users の **Send App Link** で送れる (行の **Preview** でメールの見た目も確かめられる)。
    - メールが送れなかったときは、画面に理由が出る。登録は済んでいるので、**Send App Link** で送り直す。
+   - 複数人へまとめて送るには、All Users の行にチェックを付けて (**Select all** は自分も含む) 上の **Send App Link (人数)** を押し、宛先を確かめて **Send** する。1 人 1 通で自分のメールボックスから送られ、Cc は付かない。送信中は **Stop** で残りを止められる。送れなかった人はチェックが残るので、もう一度押せば送り直せる。
 
 招待メールには、MFA (Microsoft Authenticator) の設定手順への、英語・日本語のリンクが付く。
 ページは `/guide/mfa` (英語) と `/guide/mfa?lang=ja` (日本語)。サインイン前でも開ける。

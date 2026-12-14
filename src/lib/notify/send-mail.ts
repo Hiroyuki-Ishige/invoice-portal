@@ -36,6 +36,18 @@ export interface SendOutcome {
    * `problem` reports a partial send as a total failure.
    */
   problem?: string;
+  /** Set when Graph refused for sending too fast (429): how long to wait before trying again. */
+  retryAfterSeconds?: number;
+}
+
+/** Waited when a 429 names no time, or the browser is not allowed to read it. */
+const DEFAULT_RETRY_SECONDS = 30;
+const MAX_RETRY_SECONDS = 120;
+
+/** `Retry-After` as seconds to wait, kept within 1 and the maximum. */
+function retrySeconds(header: string | null): number {
+  const seconds = Math.ceil(Number(header));
+  return seconds > 0 ? Math.min(seconds, MAX_RETRY_SECONDS) : DEFAULT_RETRY_SECONDS;
 }
 
 /**
@@ -57,6 +69,7 @@ function explain(status: number, attachmentCount = 0): string {
   if (status === 401) return "The sign-in has expired - sign in again to send notifications.";
   if (status === 404)
     return "This account has no mailbox of its own, so it cannot send the notification.";
+  if (status === 429) return "Microsoft 365 is limiting how fast mail is sent. Try again in a minute.";
   return `Graph refused the message (${status}).`;
 }
 
@@ -180,11 +193,11 @@ export async function sendGraphMail(
       problem:
         refused > 0
           ? "Those addresses are outside the organisation, so nothing was sent."
-          : "Nobody on that stage has an email address to notify.",
+          : "There is no email address to send to.",
     };
   }
   if (!graphToken) {
-    return { sent: 0, problem: "Could not get permission to send mail - nobody was notified." };
+    return { sent: 0, problem: "Could not get permission to send mail - this mail was not sent." };
   }
 
   const subject = withSubjectPrefix(message.subject, message.subjectPrefix || MAIL_SUBJECT_PREFIX);
@@ -220,7 +233,13 @@ export async function sendGraphMail(
       }),
     });
 
-    if (!response.ok) return { sent: 0, problem: explain(response.status, message.attachments?.length) };
+    if (!response.ok) {
+      return {
+        sent: 0,
+        problem: explain(response.status, message.attachments?.length),
+        retryAfterSeconds: response.status === 429 ? retrySeconds(response.headers.get("Retry-After")) : undefined,
+      };
+    }
     // Sent, but not to everyone asked for. Reported rather than swallowed: the
     // sender is looking at a list of names and has no other way to learn that
     // one of them was dropped.
@@ -238,23 +257,24 @@ export async function sendGraphMail(
           : undefined,
     };
   } catch {
-    return { sent: 0, problem: "Could not reach Microsoft 365 - nobody was notified." };
+    return { sent: 0, problem: "Could not reach Microsoft 365 - this mail was not sent." };
   }
 }
 
 /**
  * Tell somebody they now have an account. **The one way an invitation is sent.**
  *
- * Two screens ask for this - the Create User button and the Invite button on
- * each row - and neither of them chooses the recipient, the marker or the
- * wording. That is the whole reason this exists rather than each caller
+ * User Management asks for this three ways - Register & Send Invitation, Send App
+ * Link on a row, and Send App Link for the ticked rows - and none of them chooses
+ * the marker or the wording. That is the whole reason this exists rather than each caller
  * assembling a `GraphMessage`: the invitation sent on creation and the one sent
  * a week later from the list are the same message, or the second is a puzzle.
  */
 export async function sendInvitation(
   invite: Omit<InviteMessageInput, "origin">,
   graphToken: string | null,
-  /** Copied in - the admin pressing the button, so they keep a copy in their own inbox. */
+  /** Copied in - the admin pressing the button, so they keep a copy in their own inbox. Empty for a
+      bulk send, where Sent Items keeps each one. */
   cc: Array<{ name: string; email: string }> = []
 ): Promise<SendOutcome> {
   const { subject, html } = buildInviteMessage({ ...invite, origin: window.location.origin });
