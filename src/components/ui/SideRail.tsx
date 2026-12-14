@@ -37,6 +37,7 @@ import {
   type NavGroup,
   type NavItem,
 } from "@/components/ui/nav-menu";
+import { CopyHomeLink } from "@/components/ui/CopyHomeLink";
 
 const STORAGE_KEY = "sideRailOpen";
 
@@ -187,6 +188,13 @@ function Rail({
           )
         )}
       </nav>
+
+      <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 p-2">
+        <CopyHomeLink
+          showLabel={open}
+          className={`flex items-center gap-3 w-full h-10 px-2.5 rounded-lg text-sm font-medium transition-colors ${IDLE}`}
+        />
+      </div>
     </aside>
 
       {/* **On the rail's edge, half over the page** - Docker Desktop's fold

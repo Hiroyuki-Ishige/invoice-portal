@@ -33,6 +33,7 @@ import { InvitePreviewModal, type InvitePreviewInput } from "@/components/admin/
 import { CompaniesDialog, CompanyPicker, accessFromCodes, codesFromAccess } from "@/components/admin/CompanyAccess";
 import { customersFetcher } from "@/components/invoices/shared";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
+import { BulkInviteDialog } from "@/components/admin/BulkInviteDialog";
 import { BusyRing, LoadingBlock } from "@/components/ui/Loading";
 import {
   countGrantedEntities,
@@ -52,7 +53,7 @@ import {
  * Administrators can:
  * - Invite a person picked from Office 365 with one of three roles (Admin / F&A Admin / User)
  * - Change a role in place, from the chip on the row
- * - Re-send the app link, deactivate or delete a profile
+ * - Re-send the app link (one row, or every ticked row at once), deactivate or delete a profile
  */
 
 interface InviteForm {
@@ -169,6 +170,10 @@ export default function AdminUsersPage() {
   const [sent, setSent] = useState<string | null>(null);
   /** The "invitation sent" popup: who it went to and who was copied, while it is open. */
   const [sentDialog, setSentDialog] = useState<{ to: string; cc?: string; note?: string } | null>(null);
+  /** The rows ticked for a bulk Send App Link. */
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  /** Who the bulk dialog was opened for, while it is open. */
+  const [bulkRecipients, setBulkRecipients] = useState<UserProfile[] | null>(null);
   /** The invitation mail being previewed (nothing is sent), if the dialog is open. */
   const [preview, setPreview] = useState<InvitePreviewInput | null>(null);
   /** The user whose companies are being edited, if the dialog is open. */
@@ -240,6 +245,18 @@ export default function AdminUsersPage() {
     );
   }, [users, search]);
 
+  /* Ticked rows that can still be mailed: a row deleted or deactivated since drops out. A search
+     hides rows without unticking them - the count and the dialog's list show them all. */
+  const selectedUsers = useMemo(() => users.filter((u) => u.isActive && selectedIds.has(u.id)), [users, selectedIds]);
+  const selectable = filteredUsers.filter((u) => u.isActive);
+  const allShownSelected = selectable.length > 0 && selectable.every((u) => selectedIds.has(u.id));
+  const setSelected = (ids: string[], on: boolean) =>
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+
   /**
    * A person picked from Office 365 - the name and the email land together.
    *
@@ -284,12 +301,13 @@ export default function AdminUsersPage() {
       displayName: string;
       email: string;
       role: UserRole;
-    }): Promise<{ ok: boolean; message: string; dialog?: { to: string; cc?: string; note?: string } }> => {
+    }, copySender = true): Promise<{ ok: boolean; message: string; dialog?: { to: string; cc?: string; note?: string } }> => {
       try {
         const msal = await import("@/lib/providers/dataverse/msal-browser");
         const graphToken = await msal.getGraphMailToken();
         const senderEmail = userProfile?.email ?? "";
-        const copyTo = senderEmail && senderEmail.toLowerCase() !== user.email.toLowerCase() ? senderEmail : "";
+        const copyTo =
+          copySender && senderEmail && senderEmail.toLowerCase() !== user.email.toLowerCase() ? senderEmail : "";
         const outcome = await sendInvitation(
           {
             displayName: user.displayName,
@@ -298,7 +316,8 @@ export default function AdminUsersPage() {
             invitedBy: userProfile?.displayName || userProfile?.email || "",
           },
           graphToken,
-          // The admin pressing the button is copied, unless they are the one being invited.
+          // The admin pressing the button is copied, unless they are the one being invited - or it is
+          // a bulk send, where a copy per person would fill the inbox (Sent Items keeps each one).
           copyTo ? [{ name: userProfile?.displayName || copyTo, email: copyTo }] : []
         );
         // `sent`, not `problem` - `sendGraphMail` can report both at once, and
@@ -721,6 +740,41 @@ export default function AdminUsersPage() {
               />
             </div>
 
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 px-3">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allShownSelected}
+                  disabled={selectable.length === 0}
+                  onChange={(e) => setSelected(selectable.map((u) => u.id), e.target.checked)}
+                  className="w-4 h-4 accent-[#0057BC]"
+                />
+                Select all
+              </label>
+              {selectedUsers.length > 0 && (
+                <>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">{selectedUsers.length} selected</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className="text-sm text-[#0057BC] dark:text-[#00A3DE] hover:underline"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setBulkRecipients(selectedUsers)}
+                disabled={selectedUsers.length === 0 || invitingId !== null}
+                title={selectedUsers.length === 0 ? "Tick the users to mail" : "Email the app link to the ticked users"}
+                className="ml-auto inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-[#0057BC] text-white hover:bg-[#004494] transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+                Send App Link{selectedUsers.length > 0 ? ` (${selectedUsers.length})` : ""}
+              </button>
+            </div>
+
             {/* Column heads: from md, where the row is a grid. Below it each row
                 stacks and says what each part is by its icon and place. */}
             <div className="hidden md:grid grid-cols-[minmax(0,1.7fr)_150px_140px_minmax(0,1.1fr)] gap-4 px-3 pb-2 text-sm font-medium text-slate-500 dark:text-slate-400">
@@ -750,6 +804,15 @@ export default function AdminUsersPage() {
                     >
                       {/* User */}
                       <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={user.isActive && selectedIds.has(user.id)}
+                          disabled={!user.isActive}
+                          onChange={(e) => setSelected([user.id], e.target.checked)}
+                          aria-label={`Select ${user.displayName || user.email}`}
+                          title={user.isActive ? undefined : "An inactive user cannot be mailed"}
+                          className="shrink-0 w-4 h-4 accent-[#0057BC] disabled:opacity-40"
+                        />
                         <div className="shrink-0 w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
                           <User className="w-5 h-5 text-slate-400" aria-hidden="true" />
                         </div>
@@ -903,6 +966,16 @@ export default function AdminUsersPage() {
         />
       )}
       {sentDialog && <MailSentModal title="Invitation sent" {...sentDialog} onClose={() => setSentDialog(null)} />}
+      {bulkRecipients && (
+        <BulkInviteDialog
+          recipients={bulkRecipients}
+          send={(user) => announceInvite(user, false)}
+          onClose={(unsent) => {
+            setSelectedIds(new Set(unsent.map((u) => u.id)));
+            setBulkRecipients(null);
+          }}
+        />
+      )}
       {preview && <InvitePreviewModal input={preview} onClose={() => setPreview(null)} />}
 
       {/* The app's one delete dialog - the record's name has to be typed.

@@ -6,6 +6,7 @@ import { Menu, LogIn, LogOut, Moon, Sun, ChevronDown } from "lucide-react";
 import { areaForPath, levelFor } from "@/lib/auth/permissions";
 import { useEffectivePermissions } from "@/hooks/useRolePermissions";
 import { NavChildLink, isNavGroup, screenNameFor, useNavMenu } from "@/components/ui/nav-menu";
+import { CopyHomeLink } from "@/components/ui/CopyHomeLink";
 import { RoleBadge } from "@/components/ui/RoleBadge";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { signInHref } from "@/lib/auth/return-path";
@@ -278,6 +279,10 @@ export function Header() {
                 </Link>
               );
             })}
+            <CopyHomeLink
+              showLabel
+              className="flex items-center gap-3 w-full px-4 py-3 rounded-lg text-base font-medium transition-colors text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+            />
           </nav>
         )}
       </header>
