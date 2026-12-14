@@ -34,6 +34,9 @@ import { CompaniesDialog, CompanyPicker, accessFromCodes, codesFromAccess } from
 import { customersFetcher } from "@/components/invoices/shared";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { BulkInviteDialog } from "@/components/admin/BulkInviteDialog";
+import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
+import { homeUrl } from "@/lib/utils/app-url";
 import { BusyRing, LoadingBlock } from "@/components/ui/Loading";
 import {
   countGrantedEntities,
@@ -90,28 +93,18 @@ const joinedDate = (iso: string): string =>
 
 const subscribeNever = () => () => {};
 
+/** Who Send App Link can mail: a deactivated profile has no access to be told about. */
+const canBeMailed = (user: UserProfile): boolean => user.isActive;
+
 /**
- * The app's address (its landing page), with a button that copies it - for pasting into a chat or a
+ * The app's address (its Home screen), with a button that copies it - for pasting into a chat or a
  * mail of your own. Read from the browser, so it is the deployment in use (production in production);
  * the server snapshot is empty, which keeps the first paint the same on both sides.
  */
 function CopyAppUrl() {
-  const url = useSyncExternalStore(subscribeNever, () => `${window.location.origin}/`, () => "");
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const copy = async () => {
-    setFailed(false);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard access can be refused (permissions, an insecure page): say so, and the address
-      // is on screen to select by hand.
-      setFailed(true);
-    }
-  };
+  const url = useSyncExternalStore(subscribeNever, () => homeUrl(window.location.origin), () => "");
+  const { state, copy } = useCopyToClipboard();
+  const copied = state === "copied";
 
   if (!url) return null;
   return (
@@ -122,13 +115,13 @@ function CopyAppUrl() {
       </code>
       <button
         type="button"
-        onClick={copy}
+        onClick={() => copy(url)}
         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-sm font-medium border border-[#0057BC] text-[#0057BC] dark:border-[#00A3DE] dark:text-[#00A3DE] hover:bg-[#0057BC]/5 dark:hover:bg-[#00A3DE]/10 transition-all duration-300 ease-in-out"
       >
         {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
         <span role="status">{copied ? "Copied" : "Copy"}</span>
       </button>
-      {failed && (
+      {state === "failed" && (
         <span role="alert" className="text-sm text-red-600 dark:text-red-400">
           Could not copy - select the address and copy it by hand.
         </span>
@@ -161,11 +154,9 @@ export default function AdminUsersPage() {
   /** The row whose invitation is in flight, so only its own button spins. */
   const [invitingId, setInvitingId] = useState<string | null>(null);
   /**
-   * "Invitation sent to ...", kept separate from `notice`.
-   *
-   * `notice` is the amber panel for something that went partly wrong. A message
-   * that was delivered is not that, and colouring it amber teaches an admin to
-   * read the one panel that matters as decoration.
+   * The result of Register (no mail): "... is registered. No invitation was sent", kept separate from
+   * `notice`. `notice` is the amber panel for something that went partly wrong, and this did not. A
+   * mail that was sent is confirmed by `sentDialog` instead.
    */
   const [sent, setSent] = useState<string | null>(null);
   /** The "invitation sent" popup: who it went to and who was copied, while it is open. */
@@ -247,8 +238,8 @@ export default function AdminUsersPage() {
 
   /* Ticked rows that can still be mailed: a row deleted or deactivated since drops out. A search
      hides rows without unticking them - the count and the dialog's list show them all. */
-  const selectedUsers = useMemo(() => users.filter((u) => u.isActive && selectedIds.has(u.id)), [users, selectedIds]);
-  const selectable = filteredUsers.filter((u) => u.isActive);
+  const selectedUsers = useMemo(() => users.filter((u) => canBeMailed(u) && selectedIds.has(u.id)), [users, selectedIds]);
+  const selectable = filteredUsers.filter(canBeMailed);
   const allShownSelected = selectable.length > 0 && selectable.every((u) => selectedIds.has(u.id));
   const setSelected = (ids: string[], on: boolean) =>
     setSelectedIds((current) => {
@@ -261,7 +252,7 @@ export default function AdminUsersPage() {
    * A person picked from Office 365 - the name and the email land together.
    *
    * `mail` is empty for accounts with no mailbox of their own, so it falls back
-   * to `email` then the UPN, as the ringi's own people pickers do. Storing
+   * to `email` then the UPN. Storing
    * `mail` alone left profiles with a name and no address beside it.
    */
   const handlePickDirectoryUser = (picked: Office365User | null) => {
@@ -279,29 +270,25 @@ export default function AdminUsersPage() {
   };
 
   /**
-   * Mail the invitation, and say what happened. **Never throws.**
+   * Mail the invitation, and say what happened. **Never throws** - a failure comes back as a
+   * sentence, because a profile that exists but was not announced is a nuisance, while a create that
+   * appears to fail would be pressed again and refused as a duplicate.
    *
-   * Every failure comes back as a sentence, for the reason the route
-   * notifications give: a profile that exists but was not announced is a
-   * nuisance, while a create that appears to fail because a mailbox was missing
-   * is a broken screen, and the admin would press the button again and hit the
-   * "already exists" refusal.
+   * The token is the admin's own delegated `Mail.Send`, so the mail arrives from a colleague. It is
+   * `null` until that scope is consented, which `sendGraphMail` reports.
    *
-   * The token is the admin's own delegated `Mail.Send` - so this arrives from a
-   * colleague, not a no-reply address - and is `null` until that scope is
-   * consented in Azure AD, which `sendGraphMail` reports in those words.
-   *
-   * Named for what it does here rather than `sendInvite`, which would sit one
-   * letter from the `sendInvitation` it calls. `announce()` on the approval
-   * screen is the same wrapper around `sendRouteNotification`, named the same
-   * way and for the same reason.
+   * `copySender: false` leaves the admin off Cc (the bulk send).
    */
   const announceInvite = useCallback(
-    async (user: {
-      displayName: string;
-      email: string;
-      role: UserRole;
-    }, copySender = true): Promise<{ ok: boolean; message: string; dialog?: { to: string; cc?: string; note?: string } }> => {
+    async (
+      user: { displayName: string; email: string; role: UserRole },
+      { copySender = true }: { copySender?: boolean } = {}
+    ): Promise<{
+      ok: boolean;
+      message: string;
+      retryAfterSeconds?: number;
+      dialog?: { to: string; cc?: string; note?: string };
+    }> => {
       try {
         const msal = await import("@/lib/providers/dataverse/msal-browser");
         const graphToken = await msal.getGraphMailToken();
@@ -323,7 +310,11 @@ export default function AdminUsersPage() {
         // `sent`, not `problem` - `sendGraphMail` can report both at once, and
         // reading `problem` alone turns a delivered message into a failure.
         if (outcome.sent === 0) {
-          return { ok: false, message: outcome.problem ?? "The invitation was not sent." };
+          return {
+            ok: false,
+            message: outcome.problem ?? "The invitation was not sent.",
+            retryAfterSeconds: outcome.retryAfterSeconds,
+          };
         }
         return {
           ok: true,
@@ -333,8 +324,8 @@ export default function AdminUsersPage() {
       } catch {
         // `user?.email`, not `user.email`: this catch runs for anything the try
         // threw, and a `user` that arrived without the fields would throw here
-        // too - turning "the invitation did not go" into a raw TypeError in the
-        // red panel, about a profile that was created successfully.
+        // too - turning "the invitation did not go" into a raw TypeError about a
+        // profile that was created successfully.
         return { ok: false, message: `Could not send an invitation to ${user?.email ?? "that address"}.` };
       }
     },
@@ -342,7 +333,7 @@ export default function AdminUsersPage() {
   );
 
   /**
-   * The Invite button on a row - and the retry when the one on create failed.
+   * Send App Link on a row - and the retry when the one on create failed.
    *
    * One at a time, across the whole list: `invitingId` disables every row's
    * button, not just this one. Sending several at once would mean several
@@ -591,8 +582,8 @@ export default function AdminUsersPage() {
             </div>
           )}
 
-          {/* A message that actually left the building. HOYA Blue, not amber: the
-              panel above it means "read this, something is off". */}
+          {/* Registered without a mail. HOYA Blue, not amber: the panel above it means
+              "read this, something is off". */}
           {sent && (
             <div className="mb-4 p-4 bg-[#0057BC]/5 dark:bg-[#00A3DE]/10 border border-[#0057BC]/30 dark:border-[#00A3DE]/40 rounded-lg text-[#0057BC] dark:text-[#00A3DE] flex items-center gap-2">
               <Mail className="w-5 h-5 flex-shrink-0" />
@@ -714,7 +705,7 @@ export default function AdminUsersPage() {
                 onClick={() => handleInvitePerson(true)}
                 disabled={!canInvite}
                 title="Create the profile and email the invitation"
-                className="flex items-center gap-2 px-6 py-3 bg-[#0057BC] text-white rounded-full font-semibold hover:bg-[#004494] transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed"
+                className={`flex items-center gap-2 px-6 py-3 ${PRIMARY_ACTION_FILL} rounded-full font-semibold transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed`}
               >
                 {isSaving ? <BusyRing size={22} /> : <Send className="w-5 h-5" aria-hidden="true" />}
                 {isSaving ? "Working..." : "Register & Send Invitation"}
@@ -768,7 +759,7 @@ export default function AdminUsersPage() {
                 onClick={() => setBulkRecipients(selectedUsers)}
                 disabled={selectedUsers.length === 0 || invitingId !== null}
                 title={selectedUsers.length === 0 ? "Tick the users to mail" : "Email the app link to the ticked users"}
-                className="ml-auto inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold bg-[#0057BC] text-white hover:bg-[#004494] transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed"
+                className={`ml-auto inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold ${PRIMARY_ACTION_FILL} transition-all duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed`}
               >
                 <Send className="w-4 h-4" aria-hidden="true" />
                 Send App Link{selectedUsers.length > 0 ? ` (${selectedUsers.length})` : ""}
@@ -806,11 +797,11 @@ export default function AdminUsersPage() {
                       <div className="flex items-center gap-3 min-w-0">
                         <input
                           type="checkbox"
-                          checked={user.isActive && selectedIds.has(user.id)}
-                          disabled={!user.isActive}
+                          checked={canBeMailed(user) && selectedIds.has(user.id)}
+                          disabled={!canBeMailed(user)}
                           onChange={(e) => setSelected([user.id], e.target.checked)}
                           aria-label={`Select ${user.displayName || user.email}`}
-                          title={user.isActive ? undefined : "An inactive user cannot be mailed"}
+                          title={canBeMailed(user) ? undefined : "An inactive user cannot be mailed"}
                           className="shrink-0 w-4 h-4 accent-[#0057BC] disabled:opacity-40"
                         />
                         <div className="shrink-0 w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
@@ -903,7 +894,7 @@ export default function AdminUsersPage() {
                           <Eye className="w-4 h-4" aria-hidden="true" />
                           Preview
                         </button>
-                        {user.isActive && (
+                        {canBeMailed(user) && (
                           <button
                             type="button"
                             onClick={() => handleInvite(user)}
@@ -969,7 +960,7 @@ export default function AdminUsersPage() {
       {bulkRecipients && (
         <BulkInviteDialog
           recipients={bulkRecipients}
-          send={(user) => announceInvite(user, false)}
+          send={(user) => announceInvite(user, { copySender: false })}
           onClose={(unsent) => {
             setSelectedIds(new Set(unsent.map((u) => u.id)));
             setBulkRecipients(null);

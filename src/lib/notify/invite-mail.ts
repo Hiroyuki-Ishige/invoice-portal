@@ -28,6 +28,7 @@
 // for mail that leaves the tenant should stay runnable from a throwaway script,
 // and the path alias does not resolve outside Next.
 import { ROLE_HINTS, ROLE_LABELS, type UserRole } from "../types/user-profile";
+import { homeUrl } from "../utils/app-url";
 import { escapeHtml, renderMailShell } from "./mail-shell";
 
 export interface InviteMessageInput {
@@ -69,7 +70,7 @@ export function buildInviteMessage(input: InviteMessageInput): { subject: string
   // `scheme://host` - so this is here for the next caller, who will pass a
   // configured value. There is nothing to encode: the path is a literal.
   const origin = /^https?:\/\//i.test(input.origin) ? input.origin : "";
-  const link = escapeHtml(`${origin}/dashboard`);
+  const link = escapeHtml(homeUrl(origin));
   // The MFA guide is a public page (no sign-in), in both languages - the reader may not be able to
   // sign in until they have read it.
   const guideEn = escapeHtml(`${origin}/guide/mfa`);

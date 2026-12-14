@@ -3,15 +3,18 @@
 /**
  * Send the app link to several users: who it goes to, then one mail each, then what happened.
  * **Nothing is sent until Send is pressed.** One at a time, because each mail names its reader and
- * their role, and the sends share one Graph token. Render it only while it should be up.
+ * their role, and the sends share one Graph token. Stop leaves the rest unsent; a mail refused for
+ * sending too fast (429) is waited out and tried once more. Render it only while it should be up.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { Send, X } from "lucide-react";
 import { BusyRing } from "@/components/ui/Loading";
+import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
 import type { UserProfile } from "@/lib/types/user-profile";
 
-/** Failures in a row after which the rest is not tried: the cause is shared (permission, network). */
+/** Failures in a row after which the rest is not tried. Meant for a shared cause (permission,
+    network); it does not tell that apart from three bad addresses, and those stay ticked. */
 const STOP_AFTER_FAILURES = 3;
 
 interface Failure {
@@ -26,14 +29,19 @@ export function BulkInviteDialog({
 }: {
   recipients: UserProfile[];
   /** Mail one person. Never throws. */
-  send: (user: UserProfile) => Promise<{ ok: boolean; message: string }>;
+  send: (user: UserProfile) => Promise<{ ok: boolean; message: string; retryAfterSeconds?: number }>;
   /** `unsent` is who did not get the mail - everybody, when nothing was tried. */
   onClose: (unsent: UserProfile[]) => void;
 }) {
   const [phase, setPhase] = useState<"confirm" | "sending" | "done">("confirm");
   const [sentCount, setSentCount] = useState(0);
   const [failures, setFailures] = useState<Failure[]>([]);
+  /* Both stop further mails: leaving the screen ends the loop, Stop records the rest as not sent. */
   const abandoned = useRef(false);
+  const stopped = useRef(false);
+  const [stopping, setStopping] = useState(false);
+  /** Seconds Graph asked us to wait, while waiting. */
+  const [waiting, setWaiting] = useState(0);
 
   useEffect(() => {
     abandoned.current = false;
@@ -65,17 +73,34 @@ export function BulkInviteDialog({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** One second at a time, so Stop and leaving the screen cut the wait short. Counted against the
+      clock, because a hidden tab's timers are slowed. */
+  const pause = async (seconds: number) => {
+    const until = Date.now() + seconds * 1000;
+    while (Date.now() < until && !stopped.current && !abandoned.current) {
+      setWaiting(Math.ceil((until - Date.now()) / 1000));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    setWaiting(0);
+  };
+
   const start = async () => {
     setPhase("sending");
     let inARow = 0;
     let reason = "";
     for (const user of recipients) {
       if (abandoned.current) return;
-      if (inARow >= STOP_AFTER_FAILURES) {
-        setFailures((list) => [...list, { user, message: `Not tried. ${reason}` }]);
+      if (stopped.current || inARow >= STOP_AFTER_FAILURES) {
+        const message = stopped.current ? "Not sent - stopped." : `Not tried. ${reason}`;
+        setFailures((list) => [...list, { user, message }]);
         continue;
       }
-      const result = await send(user);
+      let result = await send(user);
+      if (!result.ok && result.retryAfterSeconds) {
+        await pause(result.retryAfterSeconds);
+        if (abandoned.current) return;
+        if (!stopped.current) result = await send(user);
+      }
       if (result.ok) {
         inARow = 0;
         setSentCount((count) => count + 1);
@@ -94,7 +119,9 @@ export function BulkInviteDialog({
     phase === "confirm"
       ? `Send the app link to ${count} ${people}?`
       : phase === "sending"
-        ? `Sending ${Math.min(sentCount + failures.length + 1, count)} of ${count}...`
+        ? waiting > 0
+          ? `Waiting ${waiting}s (sending limit)...`
+          : `Sending ${Math.min(sentCount + failures.length + 1, count)} of ${count}...`
         : `Sent to ${sentCount} of ${count} ${people}`;
   const rows =
     phase === "done" && failures.length > 0
@@ -152,7 +179,7 @@ export function BulkInviteDialog({
               type="button"
               onClick={close}
               autoFocus
-              className="rounded-full bg-[#0057BC] px-5 py-2 text-sm font-semibold text-white hover:bg-[#004494] transition-colors duration-300 ease-in-out"
+              className={`rounded-full px-5 py-2 text-sm font-semibold ${PRIMARY_ACTION_FILL} transition-colors duration-300 ease-in-out`}
             >
               OK
             </button>
@@ -160,17 +187,24 @@ export function BulkInviteDialog({
             <>
               <button
                 type="button"
-                onClick={close}
-                disabled={phase === "sending"}
+                onClick={
+                  phase === "sending"
+                    ? () => {
+                        stopped.current = true;
+                        setStopping(true);
+                      }
+                    : close
+                }
+                disabled={stopping}
                 className="rounded-full border border-slate-300 dark:border-slate-600 px-5 py-2 text-sm font-semibold text-[#2D2A28] dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors duration-300 ease-in-out"
               >
-                Cancel
+                {phase !== "sending" ? "Cancel" : stopping ? "Stopping..." : "Stop"}
               </button>
               <button
                 type="button"
                 onClick={start}
                 disabled={phase === "sending"}
-                className="inline-flex items-center gap-2 rounded-full bg-[#0057BC] px-5 py-2 text-sm font-semibold text-white hover:bg-[#004494] disabled:opacity-60 transition-colors duration-300 ease-in-out"
+                className={`inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold ${PRIMARY_ACTION_FILL} disabled:opacity-60 transition-colors duration-300 ease-in-out`}
               >
                 {phase === "sending" ? <BusyRing size={16} /> : <Send className="w-4 h-4" aria-hidden="true" />}
                 {phase === "sending" ? "Sending..." : `Send ${count} ${count === 1 ? "mail" : "mails"}`}
