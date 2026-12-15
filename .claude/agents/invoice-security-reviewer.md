@@ -14,8 +14,7 @@ tools: Read, Glob, Grep
 `hi_invoiceline` / `hi_invoicesequence` / `hi_invoicecustomer` / `hi_invoiceuserprofile`）。
 Supabase も RLS もこのプロジェクトには無い - その観点で指摘しない。
 
-CLAUDE.md と `.claude/rules/`（`auth.md` / `dataverse.md` / `nextjs-patterns.md`。CAPEX 時代の文書で、
-画面例は読み替える。認証・Dataverse の規則は生きている）は読み込み済みの前提。根拠を確かめるときは
+CLAUDE.md と `.claude/rules/`（`auth.md` / `dataverse.md` / `nextjs-patterns.md`）は読み込み済みの前提。根拠を確かめるときは
 Read する。根拠があるなら、その文書名と節を書く。
 
 ここに書いた関数名・ファイル名・数値は、この指示を書いた時点のもの。コードと食い違ったら
@@ -43,12 +42,13 @@ Read する。根拠があるなら、その文書名と節を書く。
 - `src/proxy.ts` は登録済みユーザーかを見る門で、**ルートごとの権限は守らない**。ルートが自分で
   `checkArea` を呼んでいるか
 - 領域の ID は `src/lib/auth/permissions.ts` の `ACCESS_AREAS`（`invoices` / `admin-users` /
-  `admin-role-permissions` / `admin-setup` / `admin-customers` / `admin-notifications`）にあるものだけ。
+  `admin-role-permissions` / `admin-setup` / `admin-customers` / `admin-guide` / `admin-notifications`）にあるものだけ。
   新しい画面・ルートを足したら行を足し、`destinations.ts` と、`adminOnly` の有無、F&A-Admin の
   既定（`FINANCE_ADMIN_AREAS`）の判断があるか。**表にない領域は誰にも開かない**はずなのに、
   ゲートを付け忘れた新ルートは開きっぱなしになる
-- 取消は `checkMayCancelInvoices()`（Admin / F&A-Admin / Invoice preparer）、作成は
-  `checkArea("invoices","edit")`（既定で Admin / F&A-Admin / Invoice preparer / Invoice receiver）。
+- ロールは Admin / F&A Admin / User の 3 つ。取消は `checkMayCancelInvoices()`（Admin / F&A Admin）。
+  請求書を作る・変えるルート（発行、番号の予約、アップロード、明細の添付、予約番号の削除）は
+  `lib/auth/require-issuer.ts` の `requireIssuer()`（edit の権限 **かつ** 全社が見える人）。
   画面で隠しただけで、ルートで検査していない操作がないか
 - スーパー管理者は `SUPER_ADMIN_EMAILS`（コード）と ID の照合（`lib/auth/super-admin.ts`）。
   メールアドレスの文字列だけで管理者にしていないか
@@ -66,6 +66,15 @@ Read する。根拠があるなら、その文書名と節を書く。
   取消済みを再取消できないか（`If-Match`）
 - 保存失敗時に番号が飛ぶのは許容、**二重に発行されるのは許容しない**。失敗後の再試行で同じ行が
   二重に作られる筋書きがないか（孤児ヘッダーの削除を含む）
+
+### アップロードした請求書（`api/invoices/reserve` / `uploaded` / `[id]/file` / `[id]` の DELETE）
+
+- 受け取るのは PDF だけで 4MB まで（`lib/invoice/pdf-upload.ts` が `%PDF-` を見る、`validateUpload`）。
+  ファイル名はヘッダーに乗るので ASCII に限る。顧客名・住所は本文から受け取らず、コードでマスタから引く
+- `GET [id]/file` は `invoiceScopeOfCaller()` で絞る（User は自社の分だけ、ほかは 404）
+- 削除できるのは `draft` だけで etag 付き。Issued を消せる道がないか。番号を戻すのは
+  `releaseNumber()`（最後の番号のときだけ）の一本。ほかに連番を下げる経路がないか
+- `ALLOW_TEST_DUPLICATES`（使用済み番号を `-TEST` で保存）は試用中の決定。本番で使う前に false
 
 ### Dataverse へのクエリと書き込み
 

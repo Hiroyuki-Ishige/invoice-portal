@@ -28,7 +28,7 @@ Dataverse の権限が足りなければ書き込みは 403 で止まる。
 | テーブル | Editor | Reader |
 |---|---|---|
 | `hi_invoice` / `hi_invoiceline` / `hi_invoicesequence` | Read, Create, Write, Append, Append To | Read |
-| `hi_invoicecustomer` / `hi_invoiceuserprofile` | 上に加えて Delete | Read |
+| `hi_invoice` (予約番号の削除) / `hi_invoicecustomer` / `hi_invoiceuserprofile` | 上に加えて Delete | Read |
 | Currency (`transactioncurrency`) | Read | Read |
 
 人の出入りは **Entra のグループのメンバーを足し引きするだけ**。Dataverse 側の作業は要らない。
@@ -118,3 +118,14 @@ Dataverse の権限が足りなければ書き込みは 403 で止まる。
   Group name は上の Entra グループ、Membership type は **Members**。
 - Dataverse のテーブル作成・列の追加は、アプリの **Admin > Setup** のボタン (Create table / Update) で行う。
   押せるのは System Customizer 以上の人。
+
+## アプリ外で作った請求書を登録する (Invoices > Upload ad-hoc invoice)
+
+Admin と F&A Admin が使う。初回だけ、Admin > Setup の **Invoice tables** の **Top up** を押す。
+
+1. **Reserve a number**: 押すと次の番号が 1 つ確保され、一覧に Reserved として並ぶ。使わない番号は **Delete** で消せる (記録は残らない。最後の番号なら次に再利用し、それ以外は欠番)。4・5 月だけ、書類の日付が 3 月以前かを選ぶ (前年度の番号になる)。
+2. その番号を記載して請求書を作り、PDF をドラッグ＆ドロップする。明細はファイル名に `detail` を入れる (例 `199_detail.pdf` は `HYM1AC2026-199` に付く)。各 4 MB まで。
+3. 読み取った内容を確かめて直し、**Register as** で番号を選ぶ (予約した番号か、PDF に書かれた番号)。下の **Reserved numbers** で番号にチェックを付けてからアップロードすると、その番号になる。**Register** を押す。スキャンした PDF は文字が読めないので手で入力する。
+4. 一覧では **Ad-hoc** の印が付く。Preview / PDF は原本、**Detail** は明細。明細はあとから **+ Detail** でも付けられる。
+
+試用中は、すでに使われている番号の PDF は番号の後ろに `-TEST` を付けて登録される。

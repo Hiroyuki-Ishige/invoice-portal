@@ -34,6 +34,7 @@ import { buildInvoiceNotice } from "../src/lib/notify/invoice-notice";
 import type { Customer } from "../src/lib/invoice/customer-record";
 import { EVAL_CUSTOMERS } from "./lib/fixtures";
 import { commonChecks, expectChecks } from "./lib/expect";
+import { runUpload } from "./lib/upload";
 import type { EvalTask, InputResult, IssuedInvoice, TaskResult } from "./lib/types";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -77,6 +78,8 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
   const nextSequence = new Map<number, number>();
   const inputs: InputResult[] = [];
   await mkdir(outDir, { recursive: true });
+
+  if (task.drops) inputs.push(...(await runUpload(await task.drops(), outDir)));
 
   for (const input of await task.inputs()) {
     const result: InputResult = { label: input.label, error: null, parsed: null, rd: null, invoices: [], unregistered: [], notices: [], issueCheck: null };
@@ -137,7 +140,7 @@ async function runTask(task: EvalTask, outDir: string, logoPng: Uint8Array): Pro
       const number = invoiceNumberFor(date, sequence);
       const description = line.description;
       // A negative claim is a CREDIT NOTE, printed without its sign (`titleForClaim`, as the screens do).
-      const title = titleForClaim(line.amount, customer.defaultTitles[task.kind]);
+      const title = titleForClaim(line.amount, customer.defaultTitles[task.kind === "upload" ? "expense" : task.kind]);
       const amount = documentAmount(line.amount);
       posted.push({ claimTo: line.claimTo, title, description, amount, ...(line.statement ? { statement: line.statement } : {}) });
       const bytes = await buildInvoicePdf({

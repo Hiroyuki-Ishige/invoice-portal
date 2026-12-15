@@ -23,7 +23,7 @@ AI の生成は無い。**生成 = 決まった入力から請求書を作るア
 
 **Dataverse と Microsoft Graph は呼ばない。** 採番 (`sequence.ts` の `takeNumbers`) は本物の連番を消費するので、
 評価では連番を固定値で渡して `invoiceNumberFor` だけを使う。メールは HTML を作るだけで送らない。
-画面 (`/invoices`) とサインインは対象外 (必要なら利用者に手で確かめてもらうと書く)。
+アップロードした PDF の読み取り・明細の対応づけ (`uploaded-invoice.ts`) は `kind: "upload"` の課題 (`task.ts` の `drops`、`evals/lib/upload.ts`) で見る。Dataverse に書くルート (`api/invoices/uploaded` など) は評価に含まれない (コードを読んで確かめる)。画面 (`/invoices`) とサインインは対象外 (必要なら利用者に手で確かめてもらうと書く)。
 
 ## 0. 仕組みがあるか確かめる (最初に必ず)
 

@@ -490,11 +490,12 @@ function drawGaPage(doc: StatementDoc, statement: Statement, put: ReturnType<typ
   const ROW = 7.6;
   doc.setLineWidth(0.4);
   const deptEdges = statement.columns.map((_, i) => dept(i));
-  const listEdges = [LIST[1], LIST[3], LIST[4], LIST[5], LIST[6], ...deptEdges];
+  // LIST[2] is the line between the amount and "= 1.05 x" (the Excel has it, 2026-12-15 accounting).
+  const listEdges = [LIST[1], LIST[2], LIST[3], LIST[4], LIST[5], LIST[6], ...deptEdges];
   let top = 51;
   box(LEFT, top, right - LEFT, ROW, listEdges);
   put("Claim to", (LIST[0] + LIST[1]) / 2, top + 5.6, "center");
-  put("Claim amount (JPY)", (LIST[1] + LIST[3]) / 2, top + 5.6, "center");
+  put("Claim amount (JPY)", (LIST[1] + LIST[2]) / 2, top + 5.6, "center");
   put("Total", (LIST[3] + LIST[4]) / 2, top + 5.6, "center");
   put("Ratio (A)", (LIST[4] + LIST[5]) / 2, top + 5.6, "center");
   put("Ratio (B)", (LIST[5] + LIST[6]) / 2, top + 5.6, "center");

@@ -52,6 +52,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       select: [INVOICE_FIELDS.id, INVOICE_FIELDS.status],
     });
     if (rows.length === 0) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
+    // A reserved number is not cancelled but deleted (DELETE /api/invoices/[id]).
     if (statusFromValue(rows[0][INVOICE_FIELDS.status]) !== "issued") {
       return NextResponse.json({ error: "Only an issued invoice can be cancelled." }, { status: 409 });
     }

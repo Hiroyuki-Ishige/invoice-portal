@@ -7,7 +7,8 @@
  * again (rule 27). The unique key on the invoice number is the second line of defence.
  *
  * **A number taken and then not used is a gap, not a reuse.** If saving the invoice fails after
- * the number was taken, that number stays taken. Gaps are tolerated, duplicates are not.
+ * the number was taken, that number stays taken. Gaps are tolerated, duplicates are not. The one
+ * exception is deleting the newest reserved number (`releaseNumber`): nothing was ever made for it.
  *
  * A year with no row yet is started automatically only when the year before has one - the
  * system is in use, and April simply rolled over. The very first row (or a year the app has
@@ -157,4 +158,47 @@ export async function takeNumbers(token: string, fiscalYear: number, count: numb
     }
   }
   throw new SequenceError("Another invoice was being issued at the same time. Please try again.", "busy");
+}
+
+/**
+ * A number above the last one used was written on a document by hand: move the year's counter up to
+ * it, so it is not handed out again. Does nothing when the counter is already there.
+ */
+export async function raiseLastSequence(token: string, fiscalYear: number, sequence: number): Promise<void> {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const rows = await readRows(token, fiscalYear);
+    if (rows.length === 0) {
+      await createRow(token, fiscalYear, sequence);
+      continue;
+    }
+    const row = rows[0];
+    if (row.last >= sequence) return;
+    try {
+      if (!row.etag) throw new SequenceError("The number could not be reserved safely.", "busy");
+      await updateDataverseRecord(token, SEQUENCE_ENTITY_SET, row.id, { [SEQUENCE_FIELDS.lastSequence]: sequence }, row.etag);
+      return;
+    } catch (error) {
+      if (error instanceof DataverseError && error.status === 412) continue;
+      throw error;
+    }
+  }
+  throw new SequenceError("Another invoice was being issued at the same time. Please try again.", "busy");
+}
+
+/**
+ * A reserved number was deleted before any document was made for it: when it is the newest of its year,
+ * step the counter back so it is handed out again. Otherwise (a later number is out already) it stays a gap.
+ */
+export async function releaseNumber(token: string, fiscalYear: number, sequence: number): Promise<void> {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const [row] = await readRows(token, fiscalYear);
+    if (!row || row.last !== sequence || !row.etag) return;
+    try {
+      await updateDataverseRecord(token, SEQUENCE_ENTITY_SET, row.id, { [SEQUENCE_FIELDS.lastSequence]: sequence - 1 }, row.etag);
+      return;
+    } catch (error) {
+      if (error instanceof DataverseError && error.status === 412) continue;
+      throw error;
+    }
+  }
 }

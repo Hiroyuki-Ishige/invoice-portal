@@ -55,7 +55,7 @@ Dataverse のチームにし、セキュリティロール `Invoice Portal Edito
 **Patent & R&D (`/invoices/patent-rd`、2026-11-18)**: `特許・研究費用計算(FY….xlsm)` のシート `請求_研究` と `請求_特許` から、
 R&D (HOMT) / Patent (HOGV, HOGV2, HLAO) と、それぞれの New Business 分で月 8 枚前後を発行する。同じ番号・保存・一覧・取消の仕組み
 (`lib/invoice/patent-sheet.ts` が Excel 読込、`xlsx-sheet.ts` が両方の共通の読み口)。1 社が 1 か月に 2 枚になるので、発行 API の
-各行が `description` を持ち、画面は会社コードでなく行番号で扱う。`/invoices` と `/invoices/patent-rd` はタブで行き来する。
+各行が `description` を持ち、画面は会社コードでなく行番号で扱う。請求書の画面どうしはタブ (`InvoiceTabs`) で行き来する。
 **完了通知メール (2026-11-18)**: Admin > Mail Notifications (`/admin/notifications`、行 `admin-notifications`、Admin と F&A-Admin) で取引先ごとの To / Cc を
 Microsoft 365 のユーザー検索で選ぶ (列 `hi_notifyto` / `hi_notifycc`)。発行後と保存済み一覧のチェックから、1 社 1 通で送る
 (`lib/notify/invoice-notice.ts`、`NotifyPanel`)。**自動では送らない**: 宛先を見せて、押した人のメールボックスから送る。PDF は任意で添付。
@@ -70,13 +70,25 @@ Admin / F&A Admin は一括キャンセル (1 件ずつ既存の取消 API)。Re
 アプリの制限であって Dataverse のレコード単位の制限ではない。完了通知メールは `NOTICE_TEST_MODE` の間 `[TEST]` が付き、Invoice Portal へのリンクを含む。
 **CREDIT NOTE (2026-12-02)**: マイナスの請求 (立替費用・特許研究費用) は CREDIT NOTE (`hi_title` = 3、1 ページ、金額は符号なしで印字・保存。規則は `invoice-record.ts` の `titleForClaim` 1 か所)。Admin > Setup の Invoice tables の Update が、その選択肢と `hi_statement` の長さ (本番は 4,000 だった → 20,000) を直す。
 **CREDIT NOTE の 2 ページ目 (2026-12-03)**: 経理のテストの所見で、CREDIT NOTE にも請求書と同じ 2 ページ目を付ける。2 ページ目は Excel どおりの符号 (Claim amount もマイナス、`-¥1,234`)、照合は `signedAmount(title, amount)` と比べる (発行の確認・保存からの読み戻し・PDF)。
-**未実装**: PDF ファイル自体の保存 (データから毎回作る)、Draft 状態の使用。
+**臨時の請求書 (`/invoices/upload`、2026-12-15)**: アプリ外で作った請求書 (PDF) を登録する。画面の一番上のタブは 2 段 (`InvoiceTabs`):
+**Create new** (下に立替費用 / GA / Patent & R&D) と **Upload ad-hoc invoice** (Admin / F&A Admin のみ)。
+- **番号**: **Reserve a number** で 1 件ずつ取る (`draft` = 画面では Reserved)。予約中は一覧の上の **Reserved numbers** の枠に出し、
+  チェックするとアップロードの登録先になる。使わなければ **Delete** (記録ごと消し、最後の番号なら連番を戻す。`releaseNumber`。
+  Editor ロールに `hi_invoice` の Delete が要る)。取消 (cancel) は Issued だけ。
+- **登録**: PDF を入れるとブラウザ内で読み (`uploaded-invoice.ts`)、番号は **Register as** で選ぶ (予約番号 / PDF の番号 / 手入力)。Register で Issued。
+  明細は 1 件につき 1 ファイル (ファイル名に detail があれば自動で対応づけ)。予約していない未使用の番号も登録でき、連番をそこまで進める。
+  **試用中は** 使用済みの番号を `-TEST` 付きで保存する (`ALLOW_TEST_DUPLICATES`、本番で使う前に false)。
+- **保存**: 原本は `hi_invoice.hi_file`、明細は `hi_detailfile` (File 列、各 4 MB まで = Vercel の本文上限)、区別は `hi_source`
+  (**列は Top up で追加**)。Preview / PDF は原本。メールに付くのは請求書だけ (明細は付かない)。
+- **一覧** (`SavedInvoices`、全請求書画面で共通): 番号の下に **Ad-hoc** / TEST の印、絞り込み All / Only Ad-hoc / Not Ad-hoc、
+  明細は **Detail** ボタン。絞り込んでも画面の位置は動かさない。プレビューは開いたタブにも共通の `LoadingBlock` を出す。
+**未実装**: アプリが生成した請求書の PDF ファイル自体の保存 (データから毎回作る)、Excel / Word のアップロード。
 
 ## Tech Stack
 
 Next.js 16.2.9 (App Router) · React 19.2.4 · Tailwind 4 · Microsoft Dataverse ·
 Azure AD / MSAL.js · Lucide · SWR · isomorphic-dompurify · jsPDF + autotable / ExcelJS
-(請求書 PDF・Excel 用に残してある。使うまでは `await import()` のみ)。
+(請求書 PDF・Excel 用。使うまでは `await import()` のみ) · pdfjs-dist (アップロードした PDF・取引先の読み取り、ブラウザ内)。
 `src/proxy.ts` が `/api/*` の前で Dataverse を呼ぶ (未登録は 403)。
 
 ## 新しい環境で最初にやること
@@ -108,7 +120,7 @@ Azure AD / MSAL.js · Lucide · SWR · isomorphic-dompurify · jsPDF + autotable
   2026-11-18 に削除 (Application 権限も不要)。
 - **`User.Read.All` は管理者同意が必要**だったが、**2026-11-18 に承認済み** (全 4 権限が
   Granted for HOYA Corporation)。サインイン確認済み (Admin で入れた)。
-- 請求書の保存・採番の設計案は `docs/invoice-design.md` (提案、未承認。テーブルは未作成)。
+- 請求書の保存・採番の設計は `docs/invoice-design.md` (テーブルは作成済み。アップロードの列はこのファイルの方が新しい)。
 - 将来 PDF を OneDrive / SharePoint に保存する、Teams 通知する等を決めたら
   `Files.ReadWrite` / `Sites.Selected` / `Mail.ReadWrite` などを個別に追加依頼する
   (追加するとユーザーは再同意が必要)。
@@ -119,11 +131,8 @@ Azure AD / MSAL.js · Lucide · SWR · isomorphic-dompurify · jsPDF + autotable
   請求書用の新テーブルも `hi_` に揃えるか、別プレフィックスにするか決める。
 - **ロール**: `user / faadmin / admin` (`lib/types/user-profile.ts`)。IIR-Admin (`capexadmin`、値 4) と廃止した invoice 2 ロール (値 5, 6) は選択肢から外した (既存データ用に値だけ残す)。`SUPER_ADMIN_EMAILS` は要確認。
 - **ユーザーテーブルは Invoice Portal 専用** `hi_invoiceuserprofile` (2026-11-18、CAPEX の `hi_userprofile` とは別)。Ringi preview (試用メンバー) と Budget plan access (Entity access) の画面は削除済み。
-- **メール**: 件名プレフィックス `[CAPEX Budget]` / `[Fm Ringi system]` (`lib/notify/send-mail.ts`)、
-  招待・登録依頼メールの文言に CAPEX が残る。
-- **`.claude/rules/`**: CAPEX 時代の文書。認証・Dataverse・レスポンシブ・アニメーションの
-  規則は生きているが、画面例 (Budget table など) は読み替える。ブランド色 (HOYA Blue
-  `#0057BC` / Cyan `#00A3DE` / Cool Grey `#B0B5B5` / Warm Black `#2D2A28`) は閉じた集合。
+- **メール**: 件名プレフィックスはすべて `[Invoice Portal]` (`lib/notify/send-mail.ts` の `APP_SUBJECT_PREFIX`)。
+- **`.claude/rules/`**: 認証・Dataverse・Next.js・UI・レスポンシブ・アニメーションの規則 (2026-12-15 に Invoice Portal 向けに整理)。ブランド色は閉じた集合。
 - 元プロジェクトの 54 の "Rules that bite" は `capex-budget-control/CLAUDE.md` にある。
   認証・Dataverse 書き込み・日本語入力 (IME)・390px スマホ幅などは、そのまま当てはまる。
 
@@ -135,7 +144,8 @@ npm run dev | npm run build | npm run lint | npx tsc --noEmit
 
 - テストフレームワークなし。ロジックは使い捨て `.mts` で確かめて消す。`npm run lint` には前からのエラー
   (`set-state-in-effect`) があるので、ゲートは `npm run build` と `npx tsc --noEmit`。
-- 請求書の評価 `npm run eval` (架空の Excel 12 課題、約 2 秒) もゲート。コミット時は pre-commit (`.githooks/pre-commit`)、push 時は GitHub Actions、`main` へのマージ前は `/cp` が回し、落ちたら `main` へ入れない (2026-11-26)。
+- 請求書の評価 `npm run eval` (架空の Excel、`evals/tasks/`。約 2 秒) もゲート。コミット時は pre-commit (`.githooks/pre-commit`)、push 時は GitHub Actions、`main` へのマージ前は `/cp` が回し、落ちたら `main` へ入れない (2026-11-26)。
+- アップロードした PDF の読み取り (`uploaded-invoice.ts`) は、**正しく読むか、空にする。違う値を入れない** (`evals/tasks/upload-*` が見張る。常設、2026-12-15 利用者の決定)。
 - Dataverse のテーブル・列の作成と変更は、実行前に必ず本人へ確認する。画面 (Admin > Setup) の
   Create / Top up ボタンを本人が押すのが基本。列を足したコードをマージしたら、Top up が要ると報告する。
 - 作業はブランチで、完了したら `main` にマージ。
@@ -157,4 +167,4 @@ npm run dev | npm run build | npm run lint | npx tsc --noEmit
 - `agents/`: `invoice-security-reviewer` / `invoice-readability-reviewer` / `invoice-performance-reviewer` (読み取り専用)、
   `playwright-test-generator` / `healer` / `planner` (テストの導入は未定。Playwright MCP の設定は未作成)。
 - `hooks/restrict-test-writes.sh`: healer の書き込みを `e2e/` と `specs/` に限る。
-- `rules/`: CAPEX 時代の文書。認証・Dataverse・レスポンシブ・アニメーションの規則は生きていて、画面例は読み替える。
+- `rules/`: このアプリの規則 (`auth` / `dataverse` / `nextjs-patterns` / `ui-design` / `responsive` / `animation`)。

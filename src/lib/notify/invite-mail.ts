@@ -1,32 +1,15 @@
 /**
- * The message that tells somebody they now have an account here.
+ * The message that tells somebody they now have an account here. It shares `mail-shell` for the
+ * letterhead and is sent by `sendInvitation()` in `send-mail.ts`, which adds the subject marker.
  *
- * The third builder beside `route-notification.ts` and `manual-mail.ts`, and the
- * only one that is not about a ringi. It shares their envelope - `mail-shell`
- * for the letterhead, `sendGraphMail()` for the send, `isNotifiableAddress()`
- * for the domain rule - and differs in exactly two ways, both deliberate:
- *
- * ### It carries its own subject marker
- *
- * Every mail from this app is prefixed `[Invoice Portal]` (`APP_SUBJECT_PREFIX`
- * in `send-mail.ts`) so an inbox rule can gather it. Mail from an app that
- * arrives unmarked is the thing the prefix exists to prevent.
- *
- * ### It is sent from the admin who granted the access
- *
- * Like every other message here it goes out on `/me/sendMail` with the acting
- * person's delegated token, so it arrives as "ISHIGE Hiroyuki gave you access",
- * from a colleague, rather than from a no-reply address nobody recognises. That
- * is what makes a link in it safe to click, and it is also why there is no
- * token or secret in the mail: **this is a notice, not a credential**. There is
- * nothing to accept. The account is the reader's own Microsoft 365 account, the
- * profile already exists by the time this is sent, and the link is the plain
- * dashboard URL.
+ * It goes out from the admin who granted the access, on their own `/me/sendMail`, so it comes from a
+ * colleague rather than a no-reply address. That is what makes its link safe to click, and why there
+ * is no token or secret in it: **this is a notice, not a credential**. The reader signs in with
+ * their own Microsoft 365 account, the profile already exists, and the link is the plain Home URL.
  */
 
-// Relative rather than `@/...`, for the reason `manual-mail.ts` gives: a builder
-// for mail that leaves the tenant should stay runnable from a throwaway script,
-// and the path alias does not resolve outside Next.
+// Relative rather than `@/...`: a mail builder stays runnable from a script (`npm run eval`, a
+// throwaway check), where the path alias does not resolve.
 import { ROLE_HINTS, ROLE_LABELS, type UserRole } from "../types/user-profile";
 import { homeUrl } from "../utils/app-url";
 import { escapeHtml, renderMailShell } from "./mail-shell";
@@ -49,9 +32,8 @@ export const INVITE_SUBJECT = "You have access to Invoice Portal";
  * The invitation, ready for `sendGraphMail`.
  *
  * Everything interpolated is escaped here: the shell does not sanitise its
- * `bodyHtml`, because the composer next door needs its formatting preserved.
- * Nothing in this message is typed by anyone, but a display name arrives from
- * the directory and is free text all the same.
+ * `bodyHtml`. Nothing in this message is typed by anyone, but a display name
+ * arrives from the directory and is free text all the same.
  */
 export function buildInviteMessage(input: InviteMessageInput): { subject: string; html: string } {
   const firstName = (input.displayName || input.email.split("@")[0]).trim();

@@ -1,4 +1,5 @@
 import type { Customer } from "@/lib/invoice/customer-record";
+import type { SavedInvoice } from "@/lib/invoice/invoice-record";
 import { formatAmount } from "@/lib/utils/format";
 
 export interface Built {
@@ -12,8 +13,31 @@ export interface Built {
  * these two keys, so a newly issued invoice did not appear until the page was reloaded. The two lists are
  * read apart so neither can crowd the other out of the newest-N cap.
  */
-export const ISSUED_INVOICES_KEY = "/api/invoices?status=issued";
+export const ISSUED_INVOICES_KEY = "/api/invoices?status=open";
 export const CANCELLED_INVOICES_KEY = "/api/invoices?status=cancelled";
+
+export interface InvoiceListResponse {
+  invoices: SavedInvoice[];
+  truncated: boolean;
+  limit: number;
+}
+
+export async function invoicesFetcher(url: string): Promise<InvoiceListResponse> {
+  const response = await fetch(url);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `The invoices could not be read (${response.status}).`);
+  return data;
+}
+
+/** A stored PDF of an uploaded invoice. */
+export async function fetchInvoiceFile(id: string, kind: "invoice" | "detail"): Promise<Blob> {
+  const response = await fetch(`/api/invoices/${id}/file?kind=${kind}`);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `The file could not be read (${response.status}).`);
+  }
+  return response.blob();
+}
 
 export async function customersFetcher(url: string): Promise<{ customers: Customer[] }> {
   const response = await fetch(url);

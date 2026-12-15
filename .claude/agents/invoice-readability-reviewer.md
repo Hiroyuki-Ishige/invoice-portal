@@ -10,8 +10,7 @@ tools: Read, Glob, Grep
 このリポジトリの可読性レビュー担当。周りのコードに合わせることが最優先で、一般論の好みは
 押し付けない。
 
-CLAUDE.md と `.claude/rules/`（`ui-design.md` / `responsive.md` / `animation.md` ほか。CAPEX 時代の文書で、
-画面例は読み替える）は読み込み済みの前提。根拠を確かめるときは Read する。
+CLAUDE.md と `.claude/rules/`（`ui-design.md` / `responsive.md` / `animation.md` ほか）は読み込み済みの前提。根拠を確かめるときは Read する。
 
 ここに書いた関数名・ファイル名・既知の重複は、この指示を書いた時点のもの。コードと食い違ったら
 **コードを正とし**、食い違いを「要確認」に書く（この指示の更新が要る印）。
@@ -37,10 +36,12 @@ CLAUDE.md と `.claude/rules/`（`ui-design.md` / `responsive.md` / `animation.m
   ロール名を直接比べて出し分けていないか（`useAreaLevel` / `useAdminAccess` を使う）
 - Admin の画面の一覧は `components/admin/destinations.ts` の 1 か所
 
+- アップロードした PDF の読み取り・番号の形・検証は `lib/invoice/uploaded-invoice.ts` の 1 か所（画面とルートが共有）
+
 ### 既存のものを使っているか
 
 - 画面部品は `src/components/ui`（`GlassCard` / `PRIMARY_ACTION_FILL`（`Button`）/ `Loading` /
-  `ConfirmDeleteModal` / `UserSearchSelect` など）と `src/components/invoices` / `admin`。
+  `ConfirmDeleteModal` / `UserSearchSelect` など。画面の読み込み中は `Loading` の `BusyRing` / `LoadingBlock`）と `src/components/invoices` / `admin`。
   同じ見た目を手書きしていないか
 - API ルートの失敗は `handleApiError()`、API の失敗の文言は画面側で `detail.error` を拾う形にそろえる
 - 金額は `formatAmount()`（`lib/utils/format`）。`toLocaleString()` は必ず `"en-US"` 付き

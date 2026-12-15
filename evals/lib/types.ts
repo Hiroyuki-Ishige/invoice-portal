@@ -8,9 +8,11 @@ import type { ParsedRdReimbursement } from "../../src/lib/invoice/rd-reimburseme
 export interface EvalTask {
   name: string;
   /** Which screen's workbook this is - also which of the customer's default titles applies. */
-  kind: "expense" | "patent-rd" | "ga";
+  kind: "expense" | "patent-rd" | "ga" | "upload";
   /** The made-up workbooks, run in this order. Running numbers carry on from one to the next within a fiscal year. */
   inputs: () => Promise<Array<{ label: string; file: ArrayBuffer }>>;
+  /** `upload` only (in place of `inputs`): the PDFs dropped on `/invoices/upload`, one group per drop. */
+  drops?: () => Promise<Array<{ label: string; files: Array<{ name: string; bytes: Uint8Array }> }>>;
   /** The running number the first invoice of each fiscal year takes. */
   firstSequence: number;
   /**
@@ -39,7 +41,26 @@ export interface IssuedInvoice {
   statementLayout: string | null;
 }
 
+/** What `/invoices/upload` would hold after one drop. */
+export interface UploadResult {
+  invoices: Array<{
+    file: string;
+    lines: string[];
+    /** The boxes of step 3, as filled from the PDF (empty: left for the person). */
+    fields: { number: string; invoiceDate: string; title: string; customerCode: string; description: string; monthLabel: string; amount: number };
+    /** The breakdown file attached by its name. */
+    detail: string | null;
+    /** What pressing Register without touching anything would say: `"ok"`, or the refusal. */
+    register: string;
+    /** The route's check of the file itself. */
+    serverFile: string;
+  }>;
+  /** Breakdown files no invoice took, and files refused before reading. */
+  notes: string[];
+}
+
 export interface InputResult {
+  upload?: UploadResult;
   label: string;
   /** The reader's refusal, when it refused the workbook. */
   error: string | null;

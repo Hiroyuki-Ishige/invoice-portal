@@ -73,7 +73,7 @@ argument-hint: "[review | no review]"
 `main` は本番。マージがリリースそのものなので、先に仕上げてから実行し、
 検証できたことと、できていないことを分けて伝える。
 
-このリポジトリでの検証は `npm run build`、`npx tsc --noEmit`、`npm run eval`（請求書の評価 12 課題。約 2 秒、Dataverse もモデルも呼ばない。
+このリポジトリでの検証は `npm run build`、`npx tsc --noEmit`、`npm run eval`（請求書の評価、`evals/tasks/`。約 2 秒、Dataverse もモデルも呼ばない。
 **落ちたら main へ入れない**。GitHub の必須チェックは、PR を使わず直接 push するこの流れでは効かないので、ここがマージ前の関門になる）。テストのフレームワークは無い。`npm run lint` には
 前から残っているエラー（`set-state-in-effect`）があるので、ゲートにせず、新しい指摘が増えていないかだけ見る。
 PDF やメールの体裁を変えたときは、PDF を 1 枚作ってサンプルと見比べ、メールは利用者に自分宛へ 1 通送ってもらって確かめてから

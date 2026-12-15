@@ -4,7 +4,8 @@
  * Send the app link to several users: who it goes to, then one mail each, then what happened.
  * **Nothing is sent until Send is pressed.** One at a time, because each mail names its reader and
  * their role, and the sends share one Graph token. Stop leaves the rest unsent; a mail refused for
- * sending too fast (429) is waited out and tried once more. Render it only while it should be up.
+ * sending too fast (429) is waited out and tried once more, and the next one waits too if that was
+ * refused as well. Render it only while it should be up.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -109,6 +110,9 @@ export function BulkInviteDialog({
         reason = result.message;
         setFailures((list) => [...list, { user, message: result.message }]);
       }
+      /* Still limited after the retry: hold the next mail back too, if there is one to send. */
+      const more = user !== recipients[recipients.length - 1] && inARow < STOP_AFTER_FAILURES;
+      if (!result.ok && result.retryAfterSeconds && more) await pause(result.retryAfterSeconds);
     }
     setPhase("done");
   };
