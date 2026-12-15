@@ -288,6 +288,9 @@ export default function Page() {
     setRegistering(false);
   }
 
+  /* A file whose PDF number is already in the list: nothing can be registered until it is fixed or removed. */
+  const refused = entries.filter((e) => pdfNumberClash(e, known).taken);
+
   const label = "flex flex-col gap-1 text-xs text-slate-500 dark:text-slate-400";
   // What is highlighted is what will be filled: the files already read, or else the number picked.
   const highlighted = entries.length > 0 ? entries.map((e) => e.number).filter((n) => reserved.includes(n)) : target ? [target] : [];
@@ -483,11 +486,7 @@ export default function Page() {
                           </label>
                         </fieldset>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{numberNote(entry, known)}</p>
-                        {pdfNumberClash(entry, known).taken && (
-                          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                            {pdfNumberClash(entry, known).taken}
-                          </p>
-                        )}
+
                         <label
                           onDragOver={(e) => e.preventDefault()}
                           onDrop={(e) => {
@@ -528,10 +527,20 @@ export default function Page() {
                       </li>
                     ))}
                   </ul>
+                  {refused.length > 0 && (
+                    <div role="alert" className="space-y-1 text-sm text-red-600 dark:text-red-400">
+                      {refused.map((e) => (
+                        <p key={e.key}>
+                          {entries.length > 1 && <span className="font-semibold">{e.file.name}: </span>}
+                          {pdfNumberClash(e, known).taken}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => register()}
-                    disabled={registering || reading}
+                    disabled={registering || reading || refused.length > 0}
                     className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
                   >
                     {registering && <Loader2 className="w-4 h-4 animate-spin" />}
