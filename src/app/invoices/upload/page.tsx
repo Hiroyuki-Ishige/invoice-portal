@@ -537,15 +537,27 @@ export default function Page() {
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => register()}
-                    disabled={registering || reading || refused.length > 0}
-                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
-                  >
-                    {registering && <Loader2 className="w-4 h-4 animate-spin" />}
-                    Register {entries.length} {entries.length === 1 ? "invoice" : "invoices"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => register()}
+                      disabled={registering || reading || refused.length > 0}
+                      className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
+                    >
+                      {registering && <Loader2 className="w-4 h-4 animate-spin" />}
+                      Register {entries.length} {entries.length === 1 ? "invoice" : "invoices"}
+                    </button>
+                    {refused.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEntries((list) => list.filter((e) => !pdfNumberClash(e, known).taken))}
+                        disabled={registering}
+                        className="px-5 py-2.5 rounded-xl font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors duration-300 ease-in-out disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </GlassCard>
               )}
             </>
