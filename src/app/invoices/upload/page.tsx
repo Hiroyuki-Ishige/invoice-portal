@@ -131,7 +131,8 @@ export default function Page() {
   const nearYearEnd = today.getMonth() === 3 || today.getMonth() === 4;
   const [lastYear, setLastYear] = useState(false);
   const [reserving, setReserving] = useState(false);
-  const [reserveMessage, setReserveMessage] = useState({ text: "", failed: false });
+  /** The last Reserve result; a success is shown only while that number is still reserved (deleting it takes the message away). */
+  const [reserveMessage, setReserveMessage] = useState({ text: "", failed: false, number: "" });
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const [reading, setReading] = useState(false);
@@ -162,7 +163,7 @@ export default function Page() {
 
   async function reserve() {
     setReserving(true);
-    setReserveMessage({ text: "", failed: false });
+    setReserveMessage({ text: "", failed: false, number: "" });
     try {
       const response = await fetch("/api/invoices/reserve", {
         method: "POST",
@@ -178,9 +179,9 @@ export default function Page() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The number could not be reserved.");
       await mutate(ISSUED_INVOICES_KEY);
-      setReserveMessage({ text: `Reserved: ${result.number}`, failed: false });
+      setReserveMessage({ text: `Reserved: ${result.number}`, failed: false, number: String(result.number) });
     } catch (e) {
-      setReserveMessage({ text: e instanceof Error ? e.message : "The number could not be reserved.", failed: true });
+      setReserveMessage({ text: e instanceof Error ? e.message : "The number could not be reserved.", failed: true, number: "" });
     } finally {
       setReserving(false);
     }
@@ -341,7 +342,7 @@ export default function Page() {
                     Reserve a number
                   </button>
                 </div>
-                {reserveMessage.text && (
+                {reserveMessage.text && (reserveMessage.failed || reserved.includes(reserveMessage.number)) && (
                   <p role="status" className={`text-sm ${reserveMessage.failed ? "text-red-600 dark:text-red-400" : "text-[#0057BC] dark:text-[#00A3DE]"}`}>
                     {reserveMessage.text}
                   </p>
