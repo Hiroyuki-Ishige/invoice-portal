@@ -492,7 +492,8 @@ function drawGaPage(doc: StatementDoc, statement: Statement, put: ReturnType<typ
   const deptEdges = statement.columns.map((_, i) => dept(i));
   // LIST[2] is the line between the amount and "= 1.05 x" (the Excel has it, 2026-12-15 accounting).
   const listEdges = [LIST[1], LIST[2], LIST[3], LIST[4], LIST[5], LIST[6], ...deptEdges];
-  let top = 51;
+  const listTop = 51;
+  let top = listTop;
   box(LEFT, top, right - LEFT, ROW, listEdges);
   put("Claim to", (LIST[0] + LIST[1]) / 2, top + 5.6, "center");
   put("Claim amount (JPY)", (LIST[1] + LIST[2]) / 2, top + 5.6, "center");
@@ -513,6 +514,10 @@ function drawGaPage(doc: StatementDoc, statement: Statement, put: ReturnType<typ
     (line.parts ?? []).forEach((a, i) => put(formatAmount(a, 0), dept(i) + colW - 1.5, base, "right", colW - 3));
     top += ROW;
   }
+  // The Excel boxes "Claim to" and "Claim amount" from the header to the last company in a heavy line (2026-12-15 accounting).
+  doc.setLineWidth(1.2);
+  doc.rect(LEFT, listTop, LIST[2] - LEFT, top - listTop);
+  doc.setLineWidth(0.4);
   box(LEFT, top, right - LEFT, ROW + 1, listEdges);
   const sumOf = (pick: (l: Statement["summary"][number]) => number | null | undefined) =>
     statement.summary.reduce((a, l) => a + (pick(l) ?? 0), 0);
