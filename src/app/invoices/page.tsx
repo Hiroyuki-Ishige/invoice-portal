@@ -87,6 +87,16 @@ export default function Page() {
     setNotifyItems([]);
   }
 
+  /** Drop the file read and start over; nothing has been issued, so nothing is lost. */
+  function cancel() {
+    setError("");
+    setFileName("");
+    setClaim(null);
+    setRd(null);
+    setIssueFailures([]);
+    clearBuilt();
+  }
+
   async function onFile(file: File) {
     setError("");
     setIssuedDone(false);
@@ -464,6 +474,15 @@ export default function Page() {
                   {building && <Loader2 className="w-4 h-4 animate-spin" />}
                   {building ? "Issuing..." : issuedDone ? "Issued" : "Issue invoices"}
                 </button>
+                {!building && !issuedDone && (
+                  <button
+                    type="button"
+                    onClick={cancel}
+                    className="px-6 py-2.5 rounded-xl font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors duration-300 ease-in-out"
+                  >
+                    Cancel
+                  </button>
+                )}
                 {issueFailures.length > 0 && (
                   <p role="alert" className="w-full text-sm text-red-600 dark:text-red-400">
                     Some could not be saved: {issueFailures.join("; ")}. Check the list below before issuing them again.

@@ -489,6 +489,27 @@ export async function getGraphAccessToken(): Promise<string | null> {
 }
 
 /**
+ * The same token, asked for in front of the person: when it cannot be had silently (a first Graph
+ * token in this browser, a lapsed session, a consent still to be given) a small Microsoft sign-in
+ * window opens. **Call it from the click that sends**, so that the browser lets the window open.
+ * Null when the window is closed or refused.
+ */
+export async function getGraphMailTokenWithPrompt(): Promise<string | null> {
+  const silent = await getGraphMailToken();
+  if (silent) return silent;
+  try {
+    const msal = await ensureInitialized();
+    const account = msal.getActiveAccount();
+    if (!account) return null;
+    const response = await msal.acquireTokenPopup(getGraphMailTokenRequest(account));
+    return response.accessToken;
+  } catch {
+    console.log("[MSAL] Mail.Send token could not be obtained in a window");
+    return null;
+  }
+}
+
+/**
  * Check if the user is authenticated
  */
 export function isAuthenticated(): boolean {
