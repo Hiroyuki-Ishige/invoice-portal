@@ -76,7 +76,7 @@ Admin / F&A Admin は一括キャンセル (1 件ずつ既存の取消 API)。Re
   チェックするとアップロードの登録先になる。使わなければ **Delete** (記録ごと消し、最後の番号なら連番を戻す。`releaseNumber`。
   Editor ロールに `hi_invoice` の Delete が要る)。取消 (cancel) は Issued だけ。
 - **登録**: PDF を入れるとブラウザ内で読み (`uploaded-invoice.ts`)、番号は **Register as** で選ぶ (予約番号 / PDF の番号 / 手入力)。Register で Issued。
-  明細は 1 件につき 1 ファイル (ファイル名に detail があれば自動で対応づけ)。予約していない未使用の番号も登録でき、連番をそこまで進める。
+  明細は 1 件につき 1 ファイル (ファイル名に detail があれば自動で対応づけ)。予約していない未使用の番号も登録でき、連番をそこまで進める (今の番号より 20 を超えて大きい番号と、連番がまだ無い年度は断る。`raiseLastSequence`)。
   **試用中は** 使用済みの番号を `-TEST` 付きで保存する (`ALLOW_TEST_DUPLICATES`、本番で使う前に false)。
 - **保存**: 原本は `hi_invoice.hi_file`、明細は `hi_detailfile` (File 列、各 4 MB まで = Vercel の本文上限)、区別は `hi_source`
   (**列は Top up で追加**)。Preview / PDF は原本。メールに付くのは請求書だけ (明細は付かない)。
