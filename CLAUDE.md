@@ -77,7 +77,7 @@ Admin / F&A Admin は一括キャンセル (1 件ずつ既存の取消 API)。Re
   Editor ロールに `hi_invoice` の Delete が要る)。取消 (cancel) は Issued だけ。
 - **登録**: PDF を入れるとブラウザ内で読み (`uploaded-invoice.ts`)、番号は **Register as** で選ぶ (予約番号 / PDF の番号 / 手入力)。Register で Issued。
   明細は 1 件につき 1 ファイル (ファイル名に detail があれば自動で対応づけ)。予約していない未使用の番号も登録でき、連番をそこまで進める (今の番号より 20 を超えて大きい番号と、連番がまだ無い年度は断る。`raiseLastSequence`)。
-  **試用中は** 使用済みの番号を `-TEST` 付きで保存する (`ALLOW_TEST_DUPLICATES`、本番で使う前に false)。
+  使用済みの番号は断る (画面は赤字で示し、Register を押せなくして Cancel を出す。PDF の番号が一覧にあるのに別の番号で登録するのも断り、一覧に無ければ確認を出す)。試用で `-TEST` 付きで保存したいときだけ `ALLOW_TEST_DUPLICATES` を true にする (2026-12-15 から false)。
 - **保存**: 原本は `hi_invoice.hi_file`、明細は `hi_detailfile` (File 列、各 4 MB まで = Vercel の本文上限)、区別は `hi_source`
   (**列は Top up で追加**)。Preview / PDF は原本。メールに付くのは請求書だけ (明細は付かない)。
 - **一覧** (`SavedInvoices`、全請求書画面で共通): 番号の下に **Ad-hoc** / TEST の印、絞り込み All / Only Ad-hoc / Not Ad-hoc、

@@ -12,10 +12,11 @@ import { INVOICE_LIMITS, TITLE_VALUES, type InvoiceTitle } from "./invoice-recor
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 /**
- * **While the app is in trial** (the owner, 2026-12-14): a PDF whose number an issued or cancelled
- * invoice already has is saved as `...-TEST` instead of being refused. Turn off for real use.
+ * A PDF whose number an issued or cancelled invoice already has is refused. Set to true only for a trial:
+ * it is then saved as `...-TEST` instead (on 2026-12-14 the owner chose this for the trial; on 2026-12-15, having
+ * seen a duplicate go through, the owner asked for the refusal).
  */
-export const ALLOW_TEST_DUPLICATES = true;
+export const ALLOW_TEST_DUPLICATES = false;
 
 const NUMBER_PATTERN = new RegExp(`^${INVOICE_NUMBER_PREFIX}(\\d{4})-(\\d{3})$`);
 

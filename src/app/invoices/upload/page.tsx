@@ -72,6 +72,10 @@ const toRequest = (entry: Entry) => ({
 function pdfNumberClash(entry: Entry, known: Map<string, SavedInvoice>): { taken: string; differs: boolean } {
   const pdf = entry.pdfNumber.trim().toUpperCase();
   const value = entry.number.trim().toUpperCase();
+  const used = known.get(value);
+  if (used && used.status !== "draft" && !ALLOW_TEST_DUPLICATES) {
+    return { taken: `${value} is already in the invoice list. This file cannot be registered.`, differs: false };
+  }
   if (!pdf || !splitNumber(pdf) || pdf === value) return { taken: "", differs: false };
   const invoice = known.get(pdf);
   if (!invoice) return { taken: "", differs: true };
