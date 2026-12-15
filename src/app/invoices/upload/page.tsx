@@ -532,13 +532,19 @@ export default function Page() {
                     ))}
                   </ul>
                   {refused.length > 0 && (
-                    <div role="alert" className="space-y-1 text-sm text-red-600 dark:text-red-400">
-                      {refused.map((e) => (
-                        <p key={e.key}>
-                          {entries.length > 1 && <span className="font-semibold">{e.file.name}: </span>}
-                          {pdfNumberClash(e, known).taken}
-                        </p>
-                      ))}
+                    <div
+                      role="alert"
+                      className="flex items-start gap-3 rounded-xl border-2 border-red-600 dark:border-red-400 bg-red-50 dark:bg-red-900/25 px-4 py-3 animate-[fadeIn_0.3s_ease-in-out]"
+                    >
+                      <AlertTriangle className="w-6 h-6 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                      <div className="space-y-1 text-base font-bold text-red-700 dark:text-red-300">
+                        {refused.map((e) => (
+                          <p key={e.key} className="break-words">
+                            {entries.length > 1 && <span>{e.file.name}: </span>}
+                            {pdfNumberClash(e, known).taken}
+                          </p>
+                        ))}
+                      </div>
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-3">
