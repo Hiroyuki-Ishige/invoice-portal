@@ -115,6 +115,7 @@ let msalFunctions: {
   getActiveAccount: () => AccountInfo | null;
   getDataverseAccessToken: (allowRedirect?: boolean) => Promise<string | null>;
   getGraphAccessToken: () => Promise<string | null>;
+  getGraphMailTokenWithPrompt: () => Promise<string | null>;
   getCurrentUser: () => {
     id: string;
     email?: string;
@@ -145,6 +146,7 @@ async function getMsalFunctions() {
       getActiveAccount: msal.getActiveAccount,
       getDataverseAccessToken: msal.getDataverseAccessToken,
       getGraphAccessToken: msal.getGraphAccessToken,
+      getGraphMailTokenWithPrompt: msal.getGraphMailTokenWithPrompt,
       getCurrentUser: msal.getCurrentUser,
     };
   }
@@ -235,6 +237,8 @@ interface AuthContextType {
   logout: () => Promise<void>;
   getAccessToken: () => Promise<string | null>;
   getGraphAccessToken: () => Promise<string | null>;
+  /** A token that can send mail; opens a Microsoft sign-in window if it cannot be had silently. Call from a click. */
+  getGraphMailAccessToken: () => Promise<string | null>;
   refreshProfile: () => Promise<void>;
 }
 
@@ -253,6 +257,7 @@ const AuthContext = createContext<AuthContextType>({
   logout: async () => {},
   getAccessToken: async () => null,
   getGraphAccessToken: async () => null,
+  getGraphMailAccessToken: async () => null,
   refreshProfile: async () => {},
 });
 
@@ -789,6 +794,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return msal.getGraphAccessToken();
   }, []);
 
+  const getGraphMailAccessToken = useCallback(async () => {
+    const isConfigured = await checkAzureConfigured();
+    if (!isConfigured) return null;
+    const msal = await getMsalFunctions();
+    return msal.getGraphMailTokenWithPrompt();
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     if (isAuthenticated) {
       await checkProfile();
@@ -830,6 +842,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       logout,
       getAccessToken,
       getGraphAccessToken,
+      getGraphMailAccessToken,
       refreshProfile,
     }),
     [
@@ -847,6 +860,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       logout,
       getAccessToken,
       getGraphAccessToken,
+      getGraphMailAccessToken,
       refreshProfile,
     ]
   );

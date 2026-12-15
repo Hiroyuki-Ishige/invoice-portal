@@ -59,7 +59,7 @@ export function NotifyPanel({
   /** Told when a send run starts and ends, so that nothing outside rebuilds or closes the panel meanwhile. */
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const { user, getGraphAccessToken } = useAuth();
+  const { user, getGraphMailAccessToken } = useAuth();
   const [attach, setAttach] = useState(true);
   const [status, setStatus] = useState<Record<string, Status>>({});
   /** The mail being previewed (nothing is sent), if the dialog is open. */
@@ -173,7 +173,8 @@ export function NotifyPanel({
   }
 
   async function sendRows() {
-    const token = await getGraphAccessToken();
+    // Opens a Microsoft sign-in window when the token cannot be had silently - this runs from the Send click.
+    const token = await getGraphMailAccessToken();
     for (const row of sendable) {
       setStatus((s) => ({ ...s, [row.key]: { state: "sending" } }));
       try {
