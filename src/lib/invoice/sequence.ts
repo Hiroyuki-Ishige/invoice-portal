@@ -160,19 +160,33 @@ export async function takeNumbers(token: string, fiscalYear: number, count: numb
   throw new SequenceError("Another invoice was being issued at the same time. Please try again.", "busy");
 }
 
+/** The most a hand-written number may be above the last one used: a typo (`-999` for `-199`) must not use up the year. */
+export const MAX_REGISTER_JUMP = 20;
+
 /**
  * A number above the last one used was written on a document by hand: move the year's counter up to
  * it, so it is not handed out again. Does nothing when the counter is already there.
+ *
+ * It never starts a year (that is an administrator's decision, see the top of this file) and never
+ * jumps more than `MAX_REGISTER_JUMP`: the counter cannot be moved back, so a mistyped number would
+ * end the year's numbering. A real jump is made by an administrator in Admin > Setup.
  */
 export async function raiseLastSequence(token: string, fiscalYear: number, sequence: number): Promise<void> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const rows = await readRows(token, fiscalYear);
-    if (rows.length === 0) {
-      await createRow(token, fiscalYear, sequence);
-      continue;
+    const [row] = await readRows(token, fiscalYear);
+    if (!row) {
+      throw new SequenceError(
+        `No number has been set for FY${fiscalYear} yet. An administrator sets the last number in Admin > Setup, or reserve a number first.`,
+        "not_started"
+      );
     }
-    const row = rows[0];
     if (row.last >= sequence) return;
+    if (sequence - row.last > MAX_REGISTER_JUMP) {
+      throw new SequenceError(
+        `${sequence} is ${sequence - row.last} above the last number used in FY${fiscalYear} (${row.last}). Check the number. If it is right, an administrator can raise the last number in Admin > Setup.`,
+        "exhausted"
+      );
+    }
     try {
       if (!row.etag) throw new SequenceError("The number could not be reserved safely.", "busy");
       await updateDataverseRecord(token, SEQUENCE_ENTITY_SET, row.id, { [SEQUENCE_FIELDS.lastSequence]: sequence }, row.etag);
