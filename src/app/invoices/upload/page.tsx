@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { FileText, Loader2, Paperclip, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, FileText, Loader2, Paperclip, UploadCloud, X } from "lucide-react";
 import { Header } from "@/components/ui/Header";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { BusyRing } from "@/components/ui/Loading";
@@ -64,6 +64,29 @@ const toRequest = (entry: Entry) => ({
   amount: Number(entry.amount.replace(/[,\s]/g, "")),
 });
 
+/**
+ * The number written in the PDF, when the invoice is to be registered under another one.
+ * `taken`: that number is already in the list, so the file cannot go in (the PDF would contradict the record).
+ * Otherwise the person is asked once before it is registered.
+ */
+function pdfNumberClash(entry: Entry, known: Map<string, SavedInvoice>): { taken: string; differs: boolean } {
+  const pdf = entry.pdfNumber.trim().toUpperCase();
+  const value = entry.number.trim().toUpperCase();
+  const used = known.get(value);
+  if (used && used.status !== "draft" && !ALLOW_TEST_DUPLICATES) {
+    return { taken: `${value} is already in the invoice list. This file cannot be registered.`, differs: false };
+  }
+  if (!pdf || !splitNumber(pdf) || pdf === value) return { taken: "", differs: false };
+  const invoice = known.get(pdf);
+  if (!invoice) return { taken: "", differs: true };
+  return {
+    taken: invoice.status === "draft"
+      ? `${pdf}, the number in the PDF, is a reserved number. Pick it under Register as, or take it out of the PDF.`
+      : `${pdf}, the number in the PDF, is already in the invoice list. This file cannot be registered as ${value || "another number"}.`,
+    differs: true,
+  };
+}
+
 /** What will happen to this number, as far as the lists on screen know (the server decides). */
 function numberNote(entry: Entry, known: Map<string, SavedInvoice>): string {
   const value = entry.number.trim().toUpperCase();
@@ -115,6 +138,8 @@ export default function Page() {
   const [notes, setNotes] = useState<string[]>([]);
   const [registering, setRegistering] = useState(false);
   const [done, setDone] = useState<string[]>([]);
+  /** Files whose number differs from the PDF's, waiting for the person's yes. */
+  const [asking, setAsking] = useState<{ file: string; pdf: string; value: string }[] | null>(null);
   const nextKey = useRef(1);
 
   const update = (key: number, change: Partial<Entry>) =>
@@ -212,11 +237,28 @@ export default function Page() {
   }
 
   /** One invoice per request, and its breakdown in another: each stays under the hosting's size limit. */
-  async function register() {
+  async function register(confirmed = false) {
+    // A number already in the list is refused outright; a different one is asked about once.
+    const questions = entries
+      .filter((e) => {
+        const clash = pdfNumberClash(e, known);
+        return clash.differs && !clash.taken;
+      })
+      .map((e) => ({ file: e.file.name, pdf: e.pdfNumber.trim().toUpperCase(), value: e.number.trim().toUpperCase() }));
+    if (questions.length > 0 && !confirmed) {
+      setAsking(questions);
+      return;
+    }
+    setAsking(null);
     setRegistering(true);
     setDone([]);
     const registered: string[] = [];
     for (const entry of entries) {
+      const clash = pdfNumberClash(entry, known);
+      if (clash.taken) {
+        update(entry.key, { problem: clash.taken });
+        continue;
+      }
       const request = toRequest(entry);
       const checked = validateUpload(request);
       if (!checked.ok) {
@@ -249,6 +291,9 @@ export default function Page() {
     setDone(registered);
     setRegistering(false);
   }
+
+  /* A file whose PDF number is already in the list: nothing can be registered until it is fixed or removed. */
+  const refused = entries.filter((e) => pdfNumberClash(e, known).taken);
 
   const label = "flex flex-col gap-1 text-xs text-slate-500 dark:text-slate-400";
   // What is highlighted is what will be filled: the files already read, or else the number picked.
@@ -445,6 +490,7 @@ export default function Page() {
                           </label>
                         </fieldset>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{numberNote(entry, known)}</p>
+
                         <label
                           onDragOver={(e) => e.preventDefault()}
                           onDrop={(e) => {
@@ -485,23 +531,119 @@ export default function Page() {
                       </li>
                     ))}
                   </ul>
-                  <button
-                    type="button"
-                    onClick={register}
-                    disabled={registering || reading}
-                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
-                  >
-                    {registering && <Loader2 className="w-4 h-4 animate-spin" />}
-                    Register {entries.length} {entries.length === 1 ? "invoice" : "invoices"}
-                  </button>
+                  {refused.length > 0 && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-3 rounded-xl border-2 border-red-600 dark:border-red-400 bg-red-50 dark:bg-red-900/25 px-4 py-3 animate-[fadeIn_0.3s_ease-in-out]"
+                    >
+                      <AlertTriangle className="w-6 h-6 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                      <div className="space-y-1 text-base font-bold text-red-700 dark:text-red-300">
+                        {refused.map((e) => (
+                          <p key={e.key} className="break-words">
+                            {entries.length > 1 && <span>{e.file.name}: </span>}
+                            {pdfNumberClash(e, known).taken}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => register()}
+                      disabled={registering || reading || refused.length > 0}
+                      className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed ${PRIMARY_ACTION_FILL}`}
+                    >
+                      {registering && <Loader2 className="w-4 h-4 animate-spin" />}
+                      Register {entries.length} {entries.length === 1 ? "invoice" : "invoices"}
+                    </button>
+                    {refused.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEntries((list) => list.filter((e) => !pdfNumberClash(e, known).taken))}
+                        disabled={registering}
+                        className="px-5 py-2.5 rounded-xl font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors duration-300 ease-in-out disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </GlassCard>
               )}
             </>
           )}
 
+          {asking && <DifferentNumberDialog items={asking} onYes={() => register(true)} onNo={() => setAsking(null)} />}
+
           <SavedInvoices selectedReserved={highlighted} onPickReserved={mayIssue ? pick : undefined} />
         </div>
       </main>
+    </div>
+  );
+}
+
+/** "The number is not the one in the PDF - register anyway?" Escape or Go back keeps everything as it was. */
+function DifferentNumberDialog({
+  items,
+  onYes,
+  onNo,
+}: {
+  items: { file: string; pdf: string; value: string }[];
+  onYes: () => void;
+  onNo: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onNo();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onNo]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="different-number-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-[fadeIn_0.3s_ease-in-out]"
+    >
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-800 p-5 md:p-6 shadow-2xl animate-[popIn_0.3s_ease-in-out]">
+        <div className="flex justify-center mb-3">
+          <div className="w-12 h-12 rounded-full bg-[#0057BC]/10 dark:bg-[#00A3DE]/15 flex items-center justify-center">
+            <AlertTriangle className="w-6 h-6 text-[#0057BC] dark:text-[#00A3DE]" aria-hidden="true" />
+          </div>
+        </div>
+        <h3 id="different-number-title" className="text-lg font-semibold text-center text-slate-900 dark:text-white mb-2">
+          This is not the number in the PDF
+        </h3>
+        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
+          {items.length === 1 ? "This file is" : "These files are"} to be registered under a number other than the one written in the document. Is that what you intended?
+        </p>
+        <ul className="max-h-48 overflow-y-auto space-y-2 mb-4">
+          {items.map((item) => (
+            <li key={item.file} className="rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm">
+              <p className="font-medium text-slate-900 dark:text-white break-all">{item.file}</p>
+              <p className="text-slate-600 dark:text-slate-400 tabular-nums break-all">
+                PDF says {item.pdf} - will be registered as <span className="font-semibold">{item.value}</span>
+              </p>
+            </li>
+          ))}
+        </ul>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onNo}
+            className="flex-1 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-xl transition-colors duration-300 ease-in-out"
+          >
+            Go back
+          </button>
+          <button
+            type="button"
+            onClick={onYes}
+            className={`flex-1 px-4 py-2.5 text-sm font-semibold rounded-xl transition-colors duration-300 ease-in-out ${PRIMARY_ACTION_FILL}`}
+          >
+            Yes, register
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

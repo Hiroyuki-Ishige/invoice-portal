@@ -74,7 +74,7 @@ Read する。根拠があるなら、その文書名と節を書く。
 - `GET [id]/file` は `invoiceScopeOfCaller()` で絞る（User は自社の分だけ、ほかは 404）
 - 削除できるのは `draft` だけで etag 付き。Issued を消せる道がないか。番号を戻すのは
   `releaseNumber()`（最後の番号のときだけ）の一本。ほかに連番を下げる経路がないか
-- `ALLOW_TEST_DUPLICATES`（使用済み番号を `-TEST` で保存）は試用中の決定。本番で使う前に false
+- `ALLOW_TEST_DUPLICATES`（使用済み番号を `-TEST` で保存）は試用用の切り替え。2026-12-15 から false (使用済み番号は断る)。true になっていたら指摘する
 
 ### Dataverse へのクエリと書き込み
 
