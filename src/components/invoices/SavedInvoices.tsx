@@ -2,14 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail, Search } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail, Paperclip, Search, Trash2 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { BusyRing, LoadingBlock } from "@/components/ui/Loading";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { mayCancelInvoices } from "@/lib/types/user-profile";
 import { STATUS_LABELS, type SavedInvoice } from "@/lib/invoice/invoice-record";
 import { formatAmount, localStamp } from "@/lib/utils/format";
 import { renderPdf, saveBlob } from "@/lib/invoice/render-pdf";
-import { CANCELLED_INVOICES_KEY, FIELD, ISSUED_INVOICES_KEY, customersFetcher } from "./shared";
+import { CANCELLED_INVOICES_KEY, FIELD, ISSUED_INVOICES_KEY, customersFetcher, fetchInvoiceFile, invoicesFetcher } from "./shared";
+import { MAX_UPLOAD_BYTES, isTestNumber } from "@/lib/invoice/uploaded-invoice";
 import { NotifyPanel, type NotifyItem } from "./NotifyPanel";
 
 /** What the PDF prints when a saved invoice has no line to read the description from. */
@@ -34,25 +36,69 @@ function byText(a: string, b: string) {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
-interface InvoiceListResponse {
-  invoices: SavedInvoice[];
-  truncated: boolean;
-  limit: number;
+/** The document of a saved invoice: the uploaded file as it is, or the PDF rebuilt from the data. */
+async function pdfOf(invoice: SavedInvoice): Promise<Blob> {
+  if (invoice.source === "uploaded") return fetchInvoiceFile(invoice.id, "invoice");
+  const response = await fetch(`/api/invoices/${invoice.id}`);
+  const detail = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(detail.error || "The invoice could not be read.");
+  return renderPdf(invoice, (detail.lines?.[0]?.description as string | undefined) || FALLBACK_DESCRIPTION);
 }
 
-async function invoicesFetcher(url: string): Promise<InvoiceListResponse> {
-  const response = await fetch(url);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `The invoices could not be read (${response.status}).`);
-  return data;
+/**
+ * What the new tab shows until the PDF is ready: it is in front, so a spinner on this page would not be
+ * seen. It is this app's own loading block, copied there with the styles that animate it.
+ */
+function showPreparing(tab: Window, title: string, block: HTMLElement | null) {
+  tab.document.title = title;
+  tab.document.documentElement.className = document.documentElement.className;
+  for (const style of document.querySelectorAll('link[rel="stylesheet"], style')) tab.document.head.appendChild(style.cloneNode(true));
+  tab.document.body.innerHTML = block?.innerHTML ?? "Preparing the PDF...";
 }
+
+/** A reserved number (or one cancelled before its PDF came) has no document to show. */
+const hasDocument = (invoice: SavedInvoice) => invoice.source !== "uploaded" || invoice.hasFile;
+
+/** Under the number, to spare width: filled for where it came from, outlined for a trial copy - one hue (UI guide). */
+function NumberChips({ invoice }: { invoice: SavedInvoice }) {
+  return (
+    <span className="flex gap-1 empty:hidden">
+      {invoice.source === "uploaded" && invoice.hasFile && (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#0057BC] text-white">Ad-hoc</span>
+      )}
+      {isTestNumber(invoice.number) && (
+        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-[#2D2A28]/60 text-[#2D2A28] dark:border-slate-400 dark:text-slate-200">
+          TEST
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Which invoices the lists show, by where they came from. */
+const SOURCE_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "adhoc", label: "Only Ad-hoc" },
+  { key: "other", label: "Not Ad-hoc" },
+] as const;
 
 /** Saved invoices: find one, download its PDF again, cancel it. Cancelled ones are put away in their own box below. */
-export function SavedInvoices() {
+export function SavedInvoices({
+  selectedReserved = [],
+  onPickReserved,
+}: {
+  /** The reserved numbers an upload is about to fill, shown highlighted. */
+  selectedReserved?: string[];
+  /** Given on the upload screen only: the reserved rows can then be selected. */
+  onPickReserved?: (number: string) => void;
+} = {}) {
   const { role, user } = useAuth();
   const canCancel = mayCancelInvoices(role, user?.email);
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const preparingRef = useRef<HTMLDivElement>(null);
+  /** Which button of the busy row was pressed, so the spinner turns on that one. */
+  const [busyAction, setBusyAction] = useState<"preview" | "detail" | "save" | "attach">("save");
   const [message, setMessage] = useState("");
   const [cancelling, setCancelling] = useState<SavedInvoice | null>(null);
   const [reason, setReason] = useState("");
@@ -82,12 +128,26 @@ export function SavedInvoices() {
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [ascending, setAscending] = useState(false);
 
+  /* Narrowing the list shortens the page, and the browser would then move the view up. Before it does,
+     the list is told to keep reaching the bottom of the screen. */
+  const listRef = useRef<HTMLDivElement>(null);
+  const [minHeight, setMinHeight] = useState(0);
+  const holdPlace = () => {
+    const top = listRef.current?.getBoundingClientRect().top;
+    if (top !== undefined) setMinHeight(Math.max(0, window.innerHeight - top));
+  };
   const needle = query.trim().toLowerCase();
+  const [sourceFilter, setSourceFilter] = useState<(typeof SOURCE_FILTERS)[number]["key"]>("all");
+  const narrowed = needle !== "" || sourceFilter !== "all";
   const matches = (i: SavedInvoice) =>
-    !needle || i.number.toLowerCase().includes(needle) || i.customerName.toLowerCase().includes(needle) || i.customerCode.toLowerCase().includes(needle);
+    (sourceFilter === "all" || (i.source === "uploaded") === (sourceFilter === "adhoc")) &&
+    (!needle || i.number.toLowerCase().includes(needle) || i.customerName.toLowerCase().includes(needle) || i.customerCode.toLowerCase().includes(needle));
   /* The direction turns the chosen column only; equal rows stay newest number first. */
   const inOrder = (a: SavedInvoice, b: SavedInvoice) => SORTS[sortKey].compare(a, b) * (ascending ? 1 : -1) || byText(b.number, a.number);
-  const shown = (data?.invoices ?? []).filter(matches).sort(inOrder);
+  // Reserved numbers have their own block above the list, where the search and the order do not reach them.
+  const reserved = (data?.invoices ?? []).filter((i) => i.status === "draft").sort((a, b) => byText(a.number, b.number));
+  const issued = (data?.invoices ?? []).filter((i) => i.status !== "draft");
+  const shown = issued.filter(matches).sort(inOrder);
   const cancelledShown = (cancelledData?.invoices ?? []).filter(matches).sort(inOrder);
 
   const notifiable = shown.filter((i) => i.status === "issued");
@@ -113,7 +173,8 @@ export function SavedInvoices() {
           const detail = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(detail.error || `${invoice.number} could not be read.`);
           const description = (detail.lines?.[0]?.description as string | undefined) || FALLBACK_DESCRIPTION;
-          return { invoice, description, fileName: `${invoice.number}.pdf`, makePdf: () => renderPdf(invoice, description) };
+          const makePdf = () => (invoice.source === "uploaded" ? fetchInvoiceFile(invoice.id, "invoice") : renderPdf(invoice, description));
+          return { invoice, description, fileName: `${invoice.number}.pdf`, makePdf };
         })
       );
       // In the order of the numbers, the way the list reads from the bottom up.
@@ -125,28 +186,47 @@ export function SavedInvoices() {
     }
   }
 
-  /** `save` downloads the PDF; `preview` shows it in a new tab. */
-  async function download(invoice: SavedInvoice, mode: "save" | "preview" = "save") {
+  /** `save` downloads the PDF; `preview` shows it in a new tab. `detail` is an upload's breakdown file. */
+  async function download(invoice: SavedInvoice, mode: "save" | "preview" = "save", kind: "invoice" | "detail" = "invoice") {
     // The tab is opened now, inside the click, or the browser's pop-up blocker refuses it later.
     const tab = mode === "preview" ? window.open("", "_blank") : null;
+    if (tab) showPreparing(tab, invoice.number, preparingRef.current);
     setBusyId(invoice.id);
+    setBusyAction(mode === "save" ? "save" : kind === "detail" ? "detail" : "preview");
     setMessage("");
     try {
-      const response = await fetch(`/api/invoices/${invoice.id}`);
-      const detail = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(detail.error || "The invoice could not be read.");
-      const description = (detail.lines?.[0]?.description as string | undefined) || FALLBACK_DESCRIPTION;
-      const blob = await renderPdf(invoice, description);
+      const blob = kind === "detail" ? await fetchInvoiceFile(invoice.id, "detail") : await pdfOf(invoice);
       if (mode === "preview" && tab) {
         const url = URL.createObjectURL(blob);
         tab.location.href = url;
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } else {
-        saveBlob(blob, `${invoice.number}.pdf`);
+        saveBlob(blob, `${invoice.number}${kind === "detail" ? "_detail" : ""}.pdf`);
       }
     } catch (e) {
       tab?.close();
       setMessage(e instanceof Error ? e.message : "The PDF could not be created.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Attach the breakdown to an uploaded invoice that has none. */
+  async function attachDetail(invoice: SavedInvoice, file: File | undefined) {
+    if (!file) return;
+    setBusyId(invoice.id);
+    setBusyAction("attach");
+    setMessage("");
+    try {
+      if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+      const form = new FormData();
+      form.set("file", file);
+      const response = await fetch(`/api/invoices/${invoice.id}/file`, { method: "PUT", body: form });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "The detail file could not be attached.");
+      await mutate(ISSUED_INVOICES_KEY);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "The detail file could not be attached.");
     } finally {
       setBusyId(null);
     }
@@ -199,18 +279,23 @@ export function SavedInvoices() {
     }
   }
 
+  /** A reserved number is removed from the record; an issued invoice is cancelled and stays on it. */
   async function confirmCancel() {
-    if (!cancelling || !reason.trim()) return;
+    if (!cancelling) return;
+    const deleting = cancelling.status === "draft";
+    if (!deleting && !reason.trim()) return;
     setBusyId(cancelling.id);
     setMessage("");
     try {
-      const response = await fetch(`/api/invoices/${cancelling.id}/cancel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason }),
-      });
+      const response = deleting
+        ? await fetch(`/api/invoices/${cancelling.id}`, { method: "DELETE" })
+        : await fetch(`/api/invoices/${cancelling.id}/cancel`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason }),
+          });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "The invoice could not be cancelled.");
+      if (!response.ok) throw new Error(result.error || (deleting ? "The number could not be deleted." : "The invoice could not be cancelled."));
       setCancelling(null);
       setReason("");
       // An open notice may name the invoice just cancelled.
@@ -218,16 +303,106 @@ export function SavedInvoices() {
       // It leaves the issued list and joins the cancelled box.
       await Promise.all([mutate(ISSUED_INVOICES_KEY), mutate(CANCELLED_INVOICES_KEY)]);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "The invoice could not be cancelled.");
+      setCancelling(null);
+      setMessage(e instanceof Error ? e.message : "The request failed.");
     } finally {
       setBusyId(null);
     }
   }
 
+  const busy = (invoice: SavedInvoice, action: typeof busyAction) => busyId === invoice.id && busyAction === action;
+  const spinner = <BusyRing size={18} />;
+
   return (
+    <>
+    {/* Never shown here: copied into the tab a preview opens. */}
+    <div ref={preparingRef} hidden>
+      <LoadingBlock text="Preparing the PDF..." size={56} row={false} className="min-h-[90vh]" />
+    </div>
+    {reserved.length > 0 && (
+      <GlassCard className="p-4 md:p-6 space-y-2 animate-[fadeIn_0.3s_ease-in-out]">
+        <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">
+          Reserved numbers <span className="text-sm font-normal text-slate-500 dark:text-slate-400">
+            - waiting for the PDF{onPickReserved && ". Select the one your file is for."}
+          </span>
+        </h2>
+        <ul className="space-y-1">
+          {reserved.map((invoice) => {
+            const picked = selectedReserved.includes(invoice.number);
+            const Row = onPickReserved ? "label" : "div";
+            return (
+              <li
+                key={invoice.id}
+                className={`flex items-center gap-3 rounded-xl border-2 px-3 text-sm transition-colors duration-300 ease-in-out ${
+                  picked
+                    ? "border-[#0057BC] bg-[#0057BC]/10 dark:border-[#00A3DE] dark:bg-[#00A3DE]/15"
+                    : `border-transparent ${onPickReserved ? "hover:bg-[#0057BC]/5 dark:hover:bg-[#00A3DE]/10" : ""}`
+                }`}
+              >
+                <Row className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2 ${onPickReserved ? "cursor-pointer" : ""}`}>
+                  {onPickReserved && (
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 accent-[#0057BC]"
+                      aria-label={`Upload the file as ${invoice.number}`}
+                      checked={picked}
+                      onChange={() => onPickReserved(invoice.number)}
+                    />
+                  )}
+                  <span className={`font-medium tabular-nums ${picked ? "text-[#0057BC] dark:text-[#00A3DE] font-bold" : "text-[#2D2A28] dark:text-white"}`}>
+                    {invoice.number}
+                  </span>
+                  <span className="tabular-nums text-slate-500 dark:text-slate-400" title={invoice.createdBy ? `Reserved by ${invoice.createdBy}` : undefined}>
+                    Reserved {localStamp(invoice.createdOn) || "-"}
+                  </span>
+                  {picked && <span className="rounded-full bg-[#0057BC] px-2 py-0.5 text-xs font-medium text-white">Selected for upload</span>}
+                </Row>
+              {canCancel && (
+                <button
+                  type="button"
+                  title="Delete this reserved number"
+                  onClick={() => {
+                    setCancelling(invoice);
+                    setReason("");
+                    setMessage("");
+                  }}
+                  disabled={sendingNotice}
+                  className="shrink-0 inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete
+                </button>
+              )}
+              </li>
+            );
+          })}
+        </ul>
+      </GlassCard>
+    )}
+    <div ref={listRef} style={{ minHeight }}>
     <GlassCard className="p-4 md:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">Saved invoices</h2>
+        <div role="group" aria-label="Show invoices" className="inline-flex gap-1 rounded-full bg-slate-100 dark:bg-slate-800 p-1 sm:mr-auto">
+          {SOURCE_FILTERS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={sourceFilter === key}
+              onClick={() => {
+                holdPlace();
+                setSourceFilter(key);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-all duration-300 ease-in-out ${
+                sourceFilter === key
+                  ? "bg-white dark:bg-slate-950 text-[#0057BC] dark:text-[#00A3DE] shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-[#2D2A28] dark:hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
@@ -236,7 +411,10 @@ export function SavedInvoices() {
               placeholder="Search number or customer"
               aria-label="Search invoices"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                holdPlace();
+                setQuery(e.target.value);
+              }}
             />
           </div>
           {/* One control: what to sort by, and which way. */}
@@ -383,9 +561,14 @@ export function SavedInvoices() {
                     />
                   )}
                 </td>
-                <td className="py-2 pr-3 font-medium tabular-nums whitespace-nowrap text-[#2D2A28] dark:text-white">{invoice.number}</td>
+                <td className="py-2 pr-3 font-medium tabular-nums whitespace-nowrap text-[#2D2A28] dark:text-white">
+                  {invoice.number}
+                  <NumberChips invoice={invoice} />
+                </td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
-                <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName}</td>
+                <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">
+                  {invoice.customerName}
+                </td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                   {localStamp(invoice.createdOn) || "-"}
@@ -404,26 +587,60 @@ export function SavedInvoices() {
                   </span>
                 </td>
                 <td className="py-2 whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => download(invoice, "preview")}
-                    title="Preview"
-                    disabled={busyId === invoice.id}
-                    className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                 >
-                    <FileSearch className="w-4 h-4" />
-                    <span className="sr-only xl:not-sr-only">Preview</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => download(invoice)}
-                    title="PDF"
-                    disabled={busyId === invoice.id}
-                    className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                 >
-                    {busyId === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                    <span className="sr-only xl:not-sr-only">PDF</span>
-                  </button>
+                  {hasDocument(invoice) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => download(invoice, "preview")}
+                        title="Preview"
+                        disabled={busyId === invoice.id}
+                        className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                      >
+                        {busy(invoice, "preview") ? spinner : <FileSearch className="w-4 h-4" />}
+                        <span className="sr-only xl:not-sr-only">Preview</span>
+                      </button>
+                      {invoice.hasDetail && (
+                        <button
+                          type="button"
+                          onClick={() => download(invoice, "preview", "detail")}
+                          title="Preview the detail PDF"
+                          disabled={busyId === invoice.id}
+                          className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                        >
+                          {busy(invoice, "detail") ? spinner : <FileSearch className="w-4 h-4" aria-hidden="true" />}
+                          Detail
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => download(invoice)}
+                        title="PDF"
+                        disabled={busyId === invoice.id}
+                        className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                      >
+                        {busy(invoice, "save") ? spinner : <Download className="w-4 h-4" />}
+                        <span className="sr-only xl:not-sr-only">PDF</span>
+                      </button>
+                    </>
+                  )}
+                  {canCancel && invoice.source === "uploaded" && invoice.status === "issued" && !invoice.hasDetail && (
+                    <label
+                      title="Attach the detail PDF"
+                      className="inline-flex items-center gap-1 mr-3 cursor-pointer text-slate-500 dark:text-slate-400 hover:underline focus-within:ring-2 focus-within:ring-[#0057BC]/40"
+                    >
+                      {busy(invoice, "attach") ? spinner : <Paperclip className="w-4 h-4" />}
+                      <span className="sr-only xl:not-sr-only">+ Detail</span>
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="sr-only"
+                        onChange={(e) => {
+                          attachDetail(invoice, e.target.files?.[0]);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  )}
                   {canCancel && invoice.status === "issued" && (
                     <button
                       type="button"
@@ -436,7 +653,7 @@ export function SavedInvoices() {
                       <span className="sr-only xl:not-sr-only">Send</span>
                     </button>
                   )}
-                  {canCancel && invoice.status === "issued" && (
+                  {canCancel && invoice.status !== "cancelled" && (
                     <button
                       type="button"
                       title="Cancel this invoice"
@@ -458,7 +675,7 @@ export function SavedInvoices() {
             {!isLoading && !error && shown.length === 0 && (
               <tr>
                 <td colSpan={9} className="py-6 text-center text-slate-500 dark:text-slate-400">
-                  {data?.invoices.length ? "No invoice matches the search." : "No invoice has been issued yet."}
+                  {issued.length ? "No invoice matches the search and filter." : "No invoice has been issued yet."}
                 </td>
               </tr>
             )}
@@ -483,7 +700,7 @@ export function SavedInvoices() {
           <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
           Cancelled invoices
           <span className="rounded-full border border-[#2D2A28]/40 dark:border-slate-500 px-2 py-0.5 text-xs font-medium text-[#2D2A28] dark:text-slate-300">
-            {cancelledData ? (needle ? `${cancelledShown.length} of ${cancelledData.invoices.length}` : cancelledData.invoices.length) : "..."}
+            {cancelledData ? (narrowed ? `${cancelledShown.length} of ${cancelledData.invoices.length}` : cancelledData.invoices.length) : "..."}
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -517,42 +734,49 @@ export function SavedInvoices() {
                 <tbody>
                   {cancelledShown.map((invoice) => (
                     <tr key={invoice.id} className="border-b border-slate-100 dark:border-slate-800 align-middle">
-                      <td className="py-2 pr-3 font-medium tabular-nums text-[#2D2A28] dark:text-white">{invoice.number}</td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName}</td>
-                      <td className="py-2 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
+                      <td className="py-2 pr-3 font-medium tabular-nums whitespace-nowrap text-[#2D2A28] dark:text-white">
+                        {invoice.number}
+                        <NumberChips invoice={invoice} />
+                      </td>
+                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName ? invoice.title : "-"}</td>
+                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName || "-"}</td>
+                      <td className="py-2 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{invoice.customerName ? invoice.invoiceDate : "-"}</td>
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                         {localStamp(invoice.createdOn) || "-"}
                       </td>
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{localStamp(invoice.modifiedOn) || "-"}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(invoice.total, 0)}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{invoice.total ? `¥${formatAmount(invoice.total, 0)}` : "-"}</td>
                       <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 max-w-[16rem] break-words">{invoice.cancelReason || "-"}</td>
                       <td className="py-2 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => download(invoice, "preview")}
-                          disabled={busyId === invoice.id}
-                          className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                        >
-                          <FileSearch className="w-4 h-4" />
-                          Preview
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => download(invoice)}
-                          disabled={busyId === invoice.id}
-                          className="inline-flex items-center gap-1 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
-                        >
-                          {busyId === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                          PDF
-                        </button>
+                        {hasDocument(invoice) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => download(invoice, "preview")}
+                              disabled={busyId === invoice.id}
+                              className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                            >
+                              {busy(invoice, "preview") ? spinner : <FileSearch className="w-4 h-4" />}
+                              Preview
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => download(invoice)}
+                              disabled={busyId === invoice.id}
+                              className="inline-flex items-center gap-1 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                            >
+                              {busy(invoice, "save") ? spinner : <Download className="w-4 h-4" />}
+                              PDF
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   ))}
                   {cancelledData && cancelledShown.length === 0 && (
                     <tr>
                       <td colSpan={9} className="py-6 text-center text-slate-500 dark:text-slate-400">
-                        {cancelledData.invoices.length ? "No cancelled invoice matches the search." : "No invoice has been cancelled."}
+                        {cancelledData.invoices.length ? "No cancelled invoice matches the search and filter." : "No invoice has been cancelled."}
                       </td>
                     </tr>
                   )}
@@ -628,35 +852,43 @@ export function SavedInvoices() {
       {cancelling && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-[fadeIn_0.3s_ease-in-out] px-3">
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-3 animate-[popIn_0.3s_ease-in-out]">
-            <h3 className="text-lg font-semibold text-[#2D2A28] dark:text-white">Cancel {cancelling.number}?</h3>
+            <h3 className="text-lg font-semibold text-[#2D2A28] dark:text-white">
+              {cancelling.status === "draft" ? "Delete" : "Cancel"} {cancelling.number}?
+            </h3>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              The number stays on record as Cancelled and is not used again. Enter the reason.
+              {cancelling.status === "draft"
+                ? "The reserved number is removed from the record. If it is the newest number, the next one reserved or issued gets it again; otherwise it stays unused."
+                : "The number stays on record as Cancelled and is not used again. Enter the reason."}
             </p>
-            <textarea
-              className={`${FIELD} w-full`}
-              rows={3}
-              maxLength={1000}
-              aria-label="Reason for cancelling"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
+            {cancelling.status !== "draft" && (
+              <textarea
+                className={`${FIELD} w-full`}
+                rows={3}
+                maxLength={1000}
+                aria-label="Reason for cancelling"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            )}
             <div className="flex justify-end gap-3">
               <button type="button" onClick={() => setCancelling(null)} className="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600">
-                Keep invoice
+                {cancelling.status === "draft" ? "Keep number" : "Keep invoice"}
               </button>
               <button
                 type="button"
                 onClick={confirmCancel}
-                disabled={!reason.trim() || busyId === cancelling.id}
+                disabled={(cancelling.status !== "draft" && !reason.trim()) || busyId === cancelling.id}
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg bg-red-600 text-white disabled:opacity-50"
               >
                 {busyId === cancelling.id && <Loader2 className="w-4 h-4 animate-spin" />}
-                Cancel invoice
+                {cancelling.status === "draft" ? "Delete number" : "Cancel invoice"}
               </button>
             </div>
           </div>
         </div>
       )}
     </GlassCard>
+    </div>
+    </>
   );
 }

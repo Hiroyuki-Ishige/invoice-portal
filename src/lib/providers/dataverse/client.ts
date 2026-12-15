@@ -420,3 +420,40 @@ export async function deleteDataverseRecord(
     throw new DataverseError(response.status, await response.text(), "delete");
   }
 }
+
+/** Put a file into a File column, in one request. `fileName` must be plain ASCII: it travels in a header. */
+export async function uploadFileColumn(
+  accessToken: string,
+  entitySet: string,
+  id: string,
+  column: string,
+  bytes: ArrayBuffer,
+  fileName: string
+): Promise<void> {
+  const response = await fetch(`${getDataverseUrl()}/api/data/${API_VERSION}/${entitySet}(${id})/${column}`, {
+    method: "PATCH",
+    headers: dataverseWriteHeaders(accessToken, { "Content-Type": "application/octet-stream", "x-ms-file-name": fileName }),
+    body: bytes,
+  });
+  if (!response.ok) {
+    throw new DataverseError(response.status, await response.text(), "update");
+  }
+}
+
+/** The bytes of a File column, or `null` when the row holds none. */
+export async function downloadFileColumn(
+  accessToken: string,
+  entitySet: string,
+  id: string,
+  column: string
+): Promise<ArrayBuffer | null> {
+  const response = await fetch(`${getDataverseUrl()}/api/data/${API_VERSION}/${entitySet}(${id})/${column}/$value`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  if (response.status === 404 || response.status === 204) return null;
+  if (!response.ok) {
+    throw new DataverseError(response.status, await response.text(), "read");
+  }
+  return response.arrayBuffer();
+}

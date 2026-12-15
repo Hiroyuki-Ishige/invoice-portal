@@ -1,7 +1,7 @@
 /**
  * Invoices API
  *
- * GET:  saved invoices, newest first (optional `status`)
+ * GET:  saved invoices, newest first (optional `status`; `open` = issued and reserved)
  * POST: issue invoices from the claim sheet - takes the next numbers, saves header and line
  *       for each, returns what was saved and what failed
  *
@@ -19,6 +19,7 @@ import {
 import { getNavigationPropertyNames } from "@/lib/providers/dataverse/navigation-properties";
 import { areaDeniedResponse, checkArea, deniedResponse } from "@/lib/auth/require-signed-in";
 import { invoiceScopeOfCaller, scopeAllows, scopeFilter } from "@/lib/auth/invoice-scope";
+import { requireIssuer } from "@/lib/auth/require-issuer";
 import { CUSTOMER_ENTITY_SET, mapDataverseToCustomer } from "@/lib/invoice/customer-record";
 import { fiscalYearOf } from "@/lib/invoice/dates";
 import { formatInvoiceNumber } from "@/lib/invoice/invoice-number";
@@ -78,7 +79,11 @@ export async function GET(request: NextRequest) {
     if (!scope) return deniedResponse("not_permitted");
     if (!scope.all && scope.codes.length === 0) return NextResponse.json({ invoices: [], truncated: false, limit: LIST_LIMIT });
     const conditions = [
-      statusValue === null ? null : `${INVOICE_FIELDS.status} eq ${statusValue}`,
+      status === "open"
+        ? `(${INVOICE_FIELDS.status} eq ${STATUS_VALUES.issued} or ${INVOICE_FIELDS.status} eq ${STATUS_VALUES.draft})`
+        : statusValue === null
+          ? null
+          : `${INVOICE_FIELDS.status} eq ${statusValue}`,
       scopeFilter(scope, INVOICE_FIELDS.customerCode),
     ].filter((c): c is string => c !== null);
 
@@ -97,16 +102,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const check = await checkArea("invoices", "edit");
-    if (!check.user) return areaDeniedResponse(check);
-    // Issuing is for those who see every company (Admin, F&A Admin). A User given Edit in Role Permissions
-    // still sees only their own companies, so must not issue documents addressed to others.
-    const scope = await invoiceScopeOfCaller();
-    if (!scope) return deniedResponse("not_permitted");
-    if (!scope.all) {
-      return NextResponse.json({ error: "Only an Admin or F&A Admin may issue invoices.", code: "ROLE_PERMISSION" }, { status: 403 });
-    }
-    const token = (await cookies()).get(DATAVERSE_COOKIES.ACCESS_TOKEN)!.value;
+    const issuer = await requireIssuer();
+    if ("refused" in issuer) return issuer.refused;
+    const { token } = issuer;
 
     const parsed = validateIssueRequest(await request.json().catch(() => null));
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });

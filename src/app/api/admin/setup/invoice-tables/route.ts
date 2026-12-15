@@ -27,10 +27,12 @@ import {
   LINE_LOGICAL_NAME,
   SEQUENCE_FIELDS,
   SEQUENCE_LOGICAL_NAME,
+  SOURCE_VALUES,
   STATUS_LABELS,
   STATUS_VALUES,
   TITLE_VALUES,
 } from "@/lib/invoice/invoice-record";
+import { MAX_UPLOAD_BYTES } from "@/lib/invoice/uploaded-invoice";
 
 const DATAVERSE_URL = process.env.NEXT_PUBLIC_DATAVERSE_URL;
 const API = `${DATAVERSE_URL}/api/data/v9.2`;
@@ -58,6 +60,14 @@ const memoColumn = (schemaName: string, title: string, maxLength: number) => ({
   RequiredLevel: level(false),
   MaxLength: maxLength,
   Format: "TextArea",
+  DisplayName: label(title),
+});
+
+const fileColumn = (schemaName: string, title: string) => ({
+  "@odata.type": `${ODATA}.FileAttributeMetadata`,
+  SchemaName: schemaName,
+  RequiredLevel: level(false),
+  MaxSizeInKB: MAX_UPLOAD_BYTES / 1024,
   DisplayName: label(title),
 });
 
@@ -147,6 +157,12 @@ const INVOICE_TABLE: TableDef = {
     memoColumn(F.cancelReason, "Cancel reason", L.cancelReason),
     dateOnlyColumn(F.cancelledOn, "Cancelled on"),
     memoColumn(F.statement, "Statement (page 2)", L.statement),
+    choiceColumn(F.source, "Source", [
+      [SOURCE_VALUES.generated, "Generated"],
+      [SOURCE_VALUES.uploaded, "Uploaded"],
+    ]),
+    fileColumn(F.file, "Invoice PDF"),
+    fileColumn(F.detailFile, "Detail PDF"),
   ],
 };
 
