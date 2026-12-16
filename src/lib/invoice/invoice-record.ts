@@ -186,7 +186,10 @@ export interface SavedInvoice {
   /** Whether the uploaded PDF, and its breakdown, are stored. */
   hasFile: boolean;
   hasDetail: boolean;
-  /** What the invoice's line says (the Description column); filled by the list from the line records, "" elsewhere. */
+  /**
+   * What the invoice's line says (the Description column of the saved list). **Only the list GET fills it**; elsewhere it is "".
+   * The PDF and the detail read the line themselves (`lines[].description`), never this.
+   */
   description: string;
 }
 

@@ -96,16 +96,26 @@ export async function GET(request: NextRequest) {
     const invoices = records.slice(0, LIST_LIMIT).map(mapDataverseToInvoice).filter((i) => scopeAllows(scope, i.customerCode));
 
     // The description is on the line, one per invoice: read them in one go rather than one request per row.
-    if (invoices.length > 0) {
-      const lines = await queryDataverseAll<Record<string, unknown>>(token, LINE_ENTITY_SET, {
-        select: [LINE_FIELDS.description, `_${LINE_INVOICE_LOOKUP}_value`],
-      });
-      const byInvoice = new Map<string, string>();
-      for (const line of lines) {
-        const owner = line[`_${LINE_INVOICE_LOOKUP}_value`];
-        if (typeof owner === "string" && !byInvoice.has(owner)) byInvoice.set(owner, String(line[LINE_FIELDS.description] ?? ""));
+    // Only lines made since the oldest listed invoice (a line is made with, or after, its header), so the
+    // read grows with the list and not with the whole table. The description is a convenience: if the
+    // lines cannot be read, the list still comes back, with it empty.
+    const shown = records.slice(0, LIST_LIMIT);
+    const oldest = shown.map((r) => r.createdon).filter((v): v is string => typeof v === "string").sort()[0];
+    if (invoices.length > 0 && oldest) {
+      try {
+        const lines = await queryDataverseAll<Record<string, unknown>>(token, LINE_ENTITY_SET, {
+          select: [LINE_FIELDS.description, `_${LINE_INVOICE_LOOKUP}_value`],
+          filter: `createdon ge ${oldest}`,
+        });
+        const byInvoice = new Map<string, string>();
+        for (const line of lines) {
+          const owner = line[`_${LINE_INVOICE_LOOKUP}_value`];
+          if (typeof owner === "string" && !byInvoice.has(owner)) byInvoice.set(owner, String(line[LINE_FIELDS.description] ?? ""));
+        }
+        for (const invoice of invoices) invoice.description = byInvoice.get(invoice.id) ?? "";
+      } catch {
+        // Left empty.
       }
-      for (const invoice of invoices) invoice.description = byInvoice.get(invoice.id) ?? "";
     }
     return NextResponse.json({ invoices, truncated: records.length > LIST_LIMIT, limit: LIST_LIMIT });
   } catch (error) {
