@@ -186,6 +186,8 @@ export interface SavedInvoice {
   /** Whether the uploaded PDF, and its breakdown, are stored. */
   hasFile: boolean;
   hasDetail: boolean;
+  /** What the invoice's line says (the Description column); filled by the list from the line records, "" elsewhere. */
+  description: string;
 }
 
 export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInvoice {
@@ -220,6 +222,7 @@ export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInv
     source: record[INVOICE_FIELDS.source] === SOURCE_VALUES.uploaded ? "uploaded" : "generated",
     hasFile: Boolean(record[INVOICE_FIELDS.file] || record[`${INVOICE_FIELDS.file}_name`]),
     hasDetail: Boolean(record[INVOICE_FIELDS.detailFile] || record[`${INVOICE_FIELDS.detailFile}_name`]),
+    description: "",
   };
 }
 

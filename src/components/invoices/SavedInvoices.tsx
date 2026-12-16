@@ -513,7 +513,7 @@ export function SavedInvoices({
       )}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[880px] text-sm">
+        <table className="w-full min-w-[880px] lg:min-w-[1100px] text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
               <th className="py-2 pr-2 w-8">
@@ -538,6 +538,7 @@ export function SavedInvoices({
               <th className="py-2 pr-3 font-semibold">Number</th>
               <th className="py-2 pr-3 font-semibold">Title</th>
               <th className="py-2 pr-3 font-semibold">Customer</th>
+              <th className="py-2 pr-3 font-semibold hidden lg:table-cell">Description</th>
               <th className="py-2 pr-3 font-semibold">Date</th>
               <th className="py-2 pr-3 font-semibold whitespace-nowrap">Created</th>
               <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
@@ -568,6 +569,13 @@ export function SavedInvoices({
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">
                   {invoice.customerName}
+                  {/* The Excel's "To": the code, small, under the name (saves width). */}
+                  {invoice.customerCode && <span className="block text-xs text-slate-500 dark:text-slate-400">{invoice.customerCode}</span>}
+                </td>
+                <td className="py-2 pr-3 hidden lg:table-cell text-slate-700 dark:text-slate-200">
+                  <div className="max-w-[16rem] break-words" title={invoice.description || undefined}>
+                    {invoice.description || "-"}
+                  </div>
                 </td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
