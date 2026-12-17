@@ -88,8 +88,8 @@ export default function AdminNotificationsPage() {
           <div>
             <h1 className="text-2xl md:text-3xl font-bold text-[#2D2A28] dark:text-white">Mail Notifications</h1>
             <p className="text-sm md:text-base text-[#B0B5B5] mt-1">
-              Who is told when an invoice is issued: each site&apos;s accounting (To) and who is copied (Cc). Search the Microsoft 365 users to add
-              them, or type an address the directory does not list.
+              Who is told when an invoice is issued: each site&apos;s accounting (To) and who is copied (Cc). Search the users registered in this app to add
+              them, or type an address that is not registered (a shared mailbox, for example).
             </p>
           </div>
 
