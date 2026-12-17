@@ -52,7 +52,7 @@ opened for a PDF, the tab is in front, so the loading block goes there too (`Sav
   `InvoiceTabs` and the Saved invoices filter.
 - The two ways of getting an invoice in (create / upload) are large filled tabs above the segmented control.
 - A file drop target: dashed border, icon, one sentence; show the chosen file's name large and bold.
-- An icon that could be read two ways gets a word beside it (the detail preview is the preview icon + "Detail").
+- An icon-only button has its own icon, an `aria-label`, and a hover/focus tooltip (`Tip` in `SavedInvoices`). Two actions never share an icon: the detail preview is `FileText`, the invoice preview is `FileSearch`.
 
 ## Dialogs
 
