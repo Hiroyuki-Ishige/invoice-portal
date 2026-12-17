@@ -136,8 +136,9 @@ export function RecipientPicker({ label, addresses, onChange, disabled = false }
           if (user) add(addressOf(user), { name: user.displayName, jobTitle: user.jobTitle ?? "" });
         }}
         getAccessToken={getGraphAccessToken}
-        placeholder="Search Microsoft 365 users to add..."
+        placeholder="Search registered users to add..."
         leadIcon="plus"
+        registeredOnly
         disabled={disabled}
         compact
       />

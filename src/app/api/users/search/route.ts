@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSignedIn } from "@/lib/auth/require-signed-in";
+import { cookies } from "next/headers";
 import { debugLog } from "@/lib/utils/api-helpers";
+import { DATAVERSE_COOKIES } from "@/lib/providers/dataverse/middleware";
+import { queryDataverseAll } from "@/lib/providers/dataverse/client";
+import { USER_PROFILE_ENTITY_SET, USER_PROFILE_FIELDS } from "@/lib/types/user-profile";
 
 interface GraphUser {
   id: string;
@@ -18,8 +22,35 @@ interface GraphResponse {
   "@odata.nextLink"?: string;
 }
 
+/** How many directory hits are read when the answer is narrowed to registered people afterwards. */
+const REGISTERED_SCAN = 50;
+/** Pages of directory hits followed, at most, while looking for registered people. */
+const REGISTERED_MAX_PAGES = 6;
+
+/**
+ * The addresses of the people registered in this app (an active profile), lowercased.
+ * Read with the caller's own Dataverse token, so it is the caller's privilege that decides.
+ */
+async function registeredAddresses(): Promise<Set<string> | null> {
+  const token = (await cookies()).get(DATAVERSE_COOKIES.ACCESS_TOKEN)?.value;
+  if (!token) return null;
+  const records = await queryDataverseAll<Record<string, unknown>>(token, USER_PROFILE_ENTITY_SET, {
+    select: [USER_PROFILE_FIELDS.email, USER_PROFILE_FIELDS.isActive],
+  });
+  return new Set(
+    records
+      .filter((r) => r[USER_PROFILE_FIELDS.isActive] !== false)
+      .map((r) => String(r[USER_PROFILE_FIELDS.email] ?? "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
 /**
  * Search users via Microsoft Graph API
+ *
+ * `registered=1` keeps only people who have an active profile in this app (the Mail
+ * Notifications picker: a recipient must be somebody the app knows). User Management
+ * searches the whole directory, because it is how a person gets registered.
  *
  * The Graph token arrives in the `Authorization` header rather than from a
  * cookie: this searches the *directory*, on the caller's own delegated
@@ -63,11 +94,30 @@ export async function GET(request: NextRequest) {
     const query = searchParams.get("q")?.trim() || "";
     const limitParam = searchParams.get("limit");
     const limit = Math.min(Math.max(parseInt(limitParam || "15", 10) || 15, 1), 50);
-
     // Require at least 2 characters for search
     if (query.length < 2) {
       return NextResponse.json({ users: [] });
     }
+
+    const registeredOnly = searchParams.get("registered") === "1";
+    /* Graph is asked for more than `limit` when the answer is narrowed afterwards, or a
+       common prefix would be filled by people who are not registered. */
+    const graphTop = registeredOnly ? REGISTERED_SCAN : limit;
+    let registered: Set<string> | null = null;
+    if (registeredOnly) {
+      registered = await registeredAddresses();
+      // Could not establish who is registered: show nobody rather than the whole directory.
+      if (!registered) return NextResponse.json({ users: [] });
+    }
+    const narrow = <T extends { email: string | null; userPrincipalName?: string }>(list: T[]): T[] =>
+      (registered
+        ? list.filter(
+            (u) =>
+              registered!.has((u.email ?? "").toLowerCase()) ||
+              registered!.has((u.userPrincipalName ?? "").toLowerCase())
+          )
+        : list
+      ).slice(0, limit);
 
     // Escape single quotes for OData
     const escapedQuery = query.replace(/'/g, "''");
@@ -80,7 +130,7 @@ export async function GET(request: NextRequest) {
     const graphUrl = new URL("https://graph.microsoft.com/v1.0/users");
     graphUrl.searchParams.set("$filter", filter);
     graphUrl.searchParams.set("$select", "id,displayName,mail,userPrincipalName,givenName,surname,jobTitle,department");
-    graphUrl.searchParams.set("$top", limit.toString());
+    graphUrl.searchParams.set("$top", graphTop.toString());
     graphUrl.searchParams.set("$orderby", "displayName");
 
     // The length, not the text: a people picker is typed into with colleagues'
@@ -111,7 +161,7 @@ export async function GET(request: NextRequest) {
         const searchTerm = escapedQuery.replace(/"/g, "");
         searchUrl.searchParams.set("$search", `"displayName:${searchTerm}" OR "mail:${searchTerm}"`);
         searchUrl.searchParams.set("$select", "id,displayName,mail,userPrincipalName,givenName,surname,jobTitle,department");
-        searchUrl.searchParams.set("$top", limit.toString());
+        searchUrl.searchParams.set("$top", graphTop.toString());
 
         const searchResponse = await fetch(searchUrl.toString(), {
           headers: {
@@ -125,15 +175,16 @@ export async function GET(request: NextRequest) {
           const searchData: GraphResponse = await searchResponse.json();
           debugLog("UserSearch", "$search found", searchData.value.length, "users");
 
-          const users = searchData.value.map((u) => ({
+          const users = narrow(searchData.value.map((u) => ({
             id: u.id,
+            userPrincipalName: u.userPrincipalName,
             email: u.mail || u.userPrincipalName,
             displayName: u.displayName,
             givenName: u.givenName,
             surname: u.surname,
             jobTitle: u.jobTitle,
             department: u.department,
-          }));
+          })));
           return NextResponse.json({ users });
         }
       }
@@ -151,16 +202,33 @@ export async function GET(request: NextRequest) {
     const data: GraphResponse = await graphResponse.json();
     debugLog("UserSearch", "Found", data.value.length, "users");
 
+    /* A registered person may sit past the first page of hits (a common prefix), so while
+       narrowing the next pages are followed until `limit` people are found. Only a link on
+       Graph's own host is followed: the bearer token goes with it. */
+    const narrowCount = (list: GraphUser[]) =>
+      list.filter((u) => registered!.has((u.mail ?? "").toLowerCase()) || registered!.has(u.userPrincipalName.toLowerCase())).length;
+    let hits = data.value;
+    let next = data["@odata.nextLink"];
+    for (let page = 1; registered && page < REGISTERED_MAX_PAGES && next; page++) {
+      if (narrowCount(hits) >= limit || !next.startsWith("https://graph.microsoft.com/")) break;
+      const more = await fetch(next, { headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" } });
+      if (!more.ok) break;
+      const moreData: GraphResponse = await more.json();
+      hits = hits.concat(moreData.value);
+      next = moreData["@odata.nextLink"];
+    }
+
     // Transform response
-    const users = data.value.map((u) => ({
+    const users = narrow(hits.map((u) => ({
       id: u.id,
+      userPrincipalName: u.userPrincipalName,
       email: u.mail || u.userPrincipalName,
       displayName: u.displayName,
       givenName: u.givenName,
       surname: u.surname,
       jobTitle: u.jobTitle,
       department: u.department,
-    }));
+    })));
 
     return NextResponse.json({ users });
   } catch (error) {

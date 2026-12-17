@@ -60,6 +60,8 @@ interface UserSearchSelectProps {
    * nothing saved, the row left empty - the quiet path beside the careful one.
    */
   clearable?: boolean;
+  /** Only people registered in this app (an active profile). Default: the whole directory. */
+  registeredOnly?: boolean;
 }
 
 export function UserSearchSelect({
@@ -72,6 +74,7 @@ export function UserSearchSelect({
   nameOnly = false,
   leadIcon = "search",
   clearable = true,
+  registeredOnly = false,
 }: UserSearchSelectProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
@@ -197,7 +200,7 @@ export function UserSearchSelect({
         return;
       }
 
-      const response = await fetch(`/api/users/search?q=${encodeURIComponent(query)}&limit=15`, {
+      const response = await fetch(`/api/users/search?q=${encodeURIComponent(query)}&limit=15${registeredOnly ? "&registered=1" : ""}`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -219,7 +222,7 @@ export function UserSearchSelect({
     } finally {
       setIsLoading(false);
     }
-  }, [getAccessToken]);
+  }, [getAccessToken, registeredOnly]);
 
   // Handle input change with debounce
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
