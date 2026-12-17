@@ -12,7 +12,7 @@
 - **A table inside `overflow-x-auto` needs a `min-w-` on the table**, or it never scrolls: the columns are
   crushed instead.
 - Decide which kind it is: a form people fill in **restacks** below `md`; a comparison **scrolls**; a read-only
-  list may **hide columns** (`hidden md:table-cell`) or turn labels into icons (`sr-only xl:not-sr-only`).
+  list may **hide columns** (`hidden md:table-cell`) or turn labels into icons (icon only, the name in a hover tooltip: `Tip` in `SavedInvoices`).
 - To save width, put small marks **under** the value rather than beside it (the Ad-hoc / TEST chips).
 - A column set by its content is capped on an inner `div`; `max-width` on a cell is ignored.
 

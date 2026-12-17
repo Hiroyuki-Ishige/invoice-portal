@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, Download, FileSearch, Loader2, Mail, Paperclip, Search, Trash2 } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Download, FileSearch, FileText, Loader2, Mail, Paperclip, Search, Trash2 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { BusyRing, LoadingBlock } from "@/components/ui/Loading";
 import { useAuth } from "@/components/providers/AuthProvider";
@@ -13,6 +13,43 @@ import { renderPdf, saveBlob } from "@/lib/invoice/render-pdf";
 import { CANCELLED_INVOICES_KEY, FIELD, ISSUED_INVOICES_KEY, customersFetcher, fetchInvoiceFile, invoicesFetcher } from "./shared";
 import { MAX_UPLOAD_BYTES, isTestNumber } from "@/lib/invoice/uploaded-invoice";
 import { NotifyPanel, type NotifyItem } from "./NotifyPanel";
+
+/**
+ * Whether a horizontally scrolling box still has columns past its right edge.
+ * The table keeps its width and scrolls on a narrow window, so the reader is told
+ * (a fade and a "More columns" button) rather than left to guess.
+ */
+function useMoreToTheRight() {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const [moreLeft, setMoreLeft] = useState(false);
+  const measure = useCallback(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    setMore(box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
+    setMoreLeft(box.scrollLeft > 4);
+  }, []);
+  /* After every render (the list may have just arrived) and when the window changes size. */
+  useEffect(measure);
+  useEffect(() => {
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [measure]);
+  return { boxRef, more, moreLeft, measure };
+}
+
+/** The name of an icon-only button, shown above it on hover or keyboard focus (the button carries `relative group/tip`). `hidden` rather than transparent, so a closed tip adds nothing to the table's scroll width; `end` anchors it to the right edge for the last button. */
+function Tip({ children, end = false }: { children: string; end?: boolean }) {
+  return (
+    <span
+      role="tooltip"
+      aria-hidden="true"
+      className={`pointer-events-none absolute bottom-full z-20 mb-1 hidden whitespace-nowrap rounded-md bg-[#2D2A28] px-2 py-1 text-xs font-medium text-white shadow-lg animate-[fadeIn_0.3s_ease-in-out] group-hover/tip:block group-focus-visible/tip:block ${end ? "right-0" : "left-1/2 -translate-x-1/2"}`}
+    >
+      {children}
+    </span>
+  );
+}
 
 /** What the PDF prints when a saved invoice has no line to read the description from. */
 const FALLBACK_DESCRIPTION = "Reimbursement for the expense";
@@ -94,6 +131,7 @@ export function SavedInvoices({
 } = {}) {
   const { role, user } = useAuth();
   const canCancel = mayCancelInvoices(role, user?.email);
+  const table = useMoreToTheRight();
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const preparingRef = useRef<HTMLDivElement>(null);
@@ -380,7 +418,9 @@ export function SavedInvoices({
       </GlassCard>
     )}
     <div ref={listRef} style={{ minHeight }}>
-    <GlassCard className="p-4 md:p-6 space-y-4">
+    {/* From lg up the card is wider than the page column (centred on it by a margin, not a transform: a transform would make the dialogs below `fixed` to the card), so a 13-inch screen
+        shows every column; it never exceeds the window minus 4rem each side. */}
+    <GlassCard className="p-4 md:p-6 space-y-4 lg:w-[min(calc(100vw-8rem),88rem)] lg:ml-[calc((100%-min(100vw-8rem,88rem))/2)]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">Saved invoices</h2>
         <div role="group" aria-label="Show invoices" className="inline-flex gap-1 rounded-full bg-slate-100 dark:bg-slate-800 p-1 sm:mr-auto">
@@ -512,7 +552,8 @@ export function SavedInvoices({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div className={`relative ${table.more || table.moreLeft ? "pt-9" : ""}`}>
+      <div ref={table.boxRef} onScroll={table.measure} className="relative overflow-x-auto">
         <table className="w-full min-w-[880px] lg:min-w-[1100px] text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
@@ -600,44 +641,44 @@ export function SavedInvoices({
                       <button
                         type="button"
                         onClick={() => download(invoice, "preview")}
-                        title="Preview"
+                        aria-label="Preview"
                         disabled={busyId === invoice.id}
-                        className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                        className="inline-flex items-center gap-1 relative group/tip mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
                       >
                         {busy(invoice, "preview") ? spinner : <FileSearch className="w-4 h-4" />}
-                        <span className="sr-only xl:not-sr-only">Preview</span>
+                        <Tip>Preview</Tip>
                       </button>
                       {invoice.hasDetail && (
                         <button
                           type="button"
                           onClick={() => download(invoice, "preview", "detail")}
-                          title="Preview the detail PDF"
+                          aria-label="Preview the detail PDF"
                           disabled={busyId === invoice.id}
-                          className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                          className="relative group/tip inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
                         >
-                          {busy(invoice, "detail") ? spinner : <FileSearch className="w-4 h-4" aria-hidden="true" />}
-                          Detail
+                          {busy(invoice, "detail") ? spinner : <FileText className="w-4 h-4" aria-hidden="true" />}
+                          <Tip>Preview the detail PDF</Tip>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => download(invoice)}
-                        title="PDF"
+                        aria-label="Download PDF"
                         disabled={busyId === invoice.id}
-                        className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                        className="inline-flex items-center gap-1 relative group/tip mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
                       >
                         {busy(invoice, "save") ? spinner : <Download className="w-4 h-4" />}
-                        <span className="sr-only xl:not-sr-only">PDF</span>
+                        <Tip>Download PDF</Tip>
                       </button>
                     </>
                   )}
                   {canCancel && invoice.source === "uploaded" && invoice.status === "issued" && !invoice.hasDetail && (
                     <label
-                      title="Attach the detail PDF"
-                      className="inline-flex items-center gap-1 mr-3 cursor-pointer text-slate-500 dark:text-slate-400 hover:underline focus-within:ring-2 focus-within:ring-[#0057BC]/40"
+                      aria-label="Attach the detail PDF"
+                      className="relative group/tip inline-flex items-center gap-1 mr-3 cursor-pointer text-slate-500 dark:text-slate-400 hover:underline focus-within:ring-2 focus-within:ring-[#0057BC]/40"
                     >
                       {busy(invoice, "attach") ? spinner : <Paperclip className="w-4 h-4" />}
-                      <span className="sr-only xl:not-sr-only">+ Detail</span>
+                      <Tip>Attach the detail PDF</Tip>
                       <input
                         type="file"
                         accept=".pdf,application/pdf"
@@ -653,28 +694,28 @@ export function SavedInvoices({
                     <button
                       type="button"
                       onClick={() => prepareNotice(new Set([invoice.id]), invoice.id)}
-                    title="Send completion notice"
+                      aria-label="Send completion notice"
                       disabled={preparing !== null || sendingNotice}
-                      className="inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                      className="relative group/tip inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
                    >
                       {preparing === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-                      <span className="sr-only xl:not-sr-only">Send</span>
+                      <Tip>Send completion notice</Tip>
                     </button>
                   )}
                   {canCancel && invoice.status !== "cancelled" && (
                     <button
                       type="button"
-                      title="Cancel this invoice"
+                      aria-label="Cancel this invoice"
                       onClick={() => {
                         setCancelling(invoice);
                         setReason("");
                         setMessage("");
                       }}
                       disabled={sendingNotice}
-                      className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
+                      className="relative group/tip inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
                    >
                       <Ban className="w-4 h-4" />
-                      <span className="sr-only xl:not-sr-only">Cancel</span>
+                      <Tip end>Cancel this invoice</Tip>
                     </button>
                   )}
                 </td>
@@ -689,6 +730,33 @@ export function SavedInvoices({
             )}
           </tbody>
         </table>
+      </div>
+      {table.moreLeft && (
+        <>
+          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 top-9 w-12 bg-gradient-to-r from-white dark:from-[#1a1918] to-transparent" />
+          <button
+            type="button"
+            onClick={() => table.boxRef.current?.scrollBy({ left: -400, behavior: "smooth" })}
+            className="absolute left-1 top-0 inline-flex items-center gap-1 rounded-full bg-[#0057BC] px-3 py-1 text-xs font-semibold text-white shadow-md transition-colors duration-300 ease-in-out hover:bg-[#004494]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            More columns
+          </button>
+        </>
+      )}
+      {table.more && (
+        <>
+          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 top-9 w-12 bg-gradient-to-l from-white dark:from-[#1a1918] to-transparent" />
+          <button
+            type="button"
+            onClick={() => table.boxRef.current?.scrollBy({ left: 400, behavior: "smooth" })}
+            className="absolute right-1 top-0 inline-flex items-center gap-1 rounded-full bg-[#0057BC] px-3 py-1 text-xs font-semibold text-white shadow-md transition-colors duration-300 ease-in-out hover:bg-[#004494]"
+          >
+            More columns
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </>
+      )}
       </div>
       {data?.truncated && (
         <p className="text-xs text-slate-500 dark:text-slate-400">
