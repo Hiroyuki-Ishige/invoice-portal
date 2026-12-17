@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
 import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Download, FileSearch, FileText, Loader2, Mail, Paperclip, Search, Trash2 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -158,10 +158,11 @@ export function SavedInvoices({
    * loop carries on, and the new one would show every company as not sent - a second mail to each.
    */
   const [sendingNotice, setSendingNotice] = useState(false);
-  /* The panel opens above the list, which may be a screen or more away from the row pressed. */
-  useEffect(() => {
-    if (notifyItems) notifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [notifyItems]);
+  /* The panel opens above the list, which may be a screen or more away from the row pressed. Jumped, not
+     smooth-scrolled: the panel pushes the rows down while a smooth scroll runs, and the two fought (the page shook). It runs before the browser paints, so the pushed-down rows are never drawn. */
+  useLayoutEffect(() => {
+    if (notifyItems || preparing) notifyRef.current?.scrollIntoView({ behavior: "instant", block: "start" });
+  }, [notifyItems, preparing]);
   /** The order of both lists. Newest number first, as they have always read. */
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [ascending, setAscending] = useState(false);
@@ -212,7 +213,8 @@ export function SavedInvoices({
           if (!response.ok) throw new Error(detail.error || `${invoice.number} could not be read.`);
           const description = (detail.lines?.[0]?.description as string | undefined) || FALLBACK_DESCRIPTION;
           const makePdf = () => (invoice.source === "uploaded" ? fetchInvoiceFile(invoice.id, "invoice") : renderPdf(invoice, description));
-          return { invoice, description, fileName: `${invoice.number}.pdf`, makePdf };
+          const makeDetailPdf = invoice.hasDetail ? () => fetchInvoiceFile(invoice.id, "detail") : undefined;
+          return { invoice, description, fileName: `${invoice.number}.pdf`, makePdf, makeDetailPdf };
         })
       );
       // In the order of the numbers, the way the list reads from the bottom up.
@@ -539,16 +541,24 @@ export function SavedInvoices({
         </div>
       )}
 
-      {notifyItems && (
+      {(notifyItems || preparing) && (
         <div ref={notifyRef} className="scroll-mt-20">
-          <NotifyPanel
+          {/* Opened the moment the button is pressed; the invoices' lines are read meanwhile. */}
+          {!notifyItems && (
+            <GlassCard className="p-4 md:p-6 min-h-[25rem]">
+              <div role="status">
+                <LoadingBlock text="Preparing the mail..." />
+              </div>
+            </GlassCard>
+          )}
+          {notifyItems && <NotifyPanel
             key={notifyItems.map((i) => i.invoice.id).join()}
             title="Send completion notice"
             items={notifyItems}
             customers={customerData?.customers ?? []}
             onClose={() => setNotifyItems(null)}
             onBusyChange={setSendingNotice}
-          />
+          />}
         </div>
       )}
 
@@ -696,7 +706,7 @@ export function SavedInvoices({
                       onClick={() => prepareNotice(new Set([invoice.id]), invoice.id)}
                       aria-label="Send completion notice"
                       disabled={preparing !== null || sendingNotice}
-                      className="relative group/tip inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline disabled:opacity-50"
+                      className={`relative group/tip inline-flex items-center gap-1 mr-3 text-[#0057BC] dark:text-[#00A3DE] hover:underline ${sendingNotice ? "disabled:opacity-50" : ""}`}
                    >
                       {preparing === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
                       <Tip>Send completion notice</Tip>
