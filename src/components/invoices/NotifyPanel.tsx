@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Eye, Loader2, Mail } from "lucide-react";
+import { Check, Eye, Loader2, Mail, X } from "lucide-react";
+import { UserSearchSelect, type Office365User } from "@/components/ui/UserSearchSelect";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
 import { useAuth } from "@/components/providers/AuthProvider";
@@ -11,7 +12,7 @@ import type { SavedInvoice } from "@/lib/invoice/invoice-record";
 import { APP_SUBJECT_PREFIX, sendInvoiceNotice } from "@/lib/notify/send-mail";
 import { buildInvoiceNotice, type InvoiceNoticeInput } from "@/lib/notify/invoice-notice";
 import { MailPreviewModal, type MailPreviewProps } from "@/components/ui/MailPreviewModal";
-import type { GraphFileAttachment } from "@/lib/notify/attachments";
+import { MAX_ATTACHMENT_BYTES, type GraphFileAttachment } from "@/lib/notify/attachments";
 
 /** One invoice just issued, with what the mail needs of it. */
 export interface NotifyItem {
@@ -23,9 +24,20 @@ export interface NotifyItem {
   fileName?: string;
   /** Makes the PDF when there is none yet - an invoice picked from the saved list, rebuilt from its saved data. */
   makePdf?: () => Promise<Blob>;
+  /** Reads the detail PDF an ad-hoc invoice was registered with; only set when it has one. */
+  makeDetailPdf?: () => Promise<Blob>;
 }
 
 type Status = { state: "idle" } | { state: "sending" } | { state: "sent"; note?: string } | { state: "failed"; message: string };
+
+/** The address of a directory person - the same order the rest of the app reads it in. */
+const addressOf = (user: Office365User): string => (user.mail || user.email || user.userPrincipalName || "").trim();
+
+/** The saved addresses followed by the ones added here, without the same address twice. */
+function mergeAddresses(saved: string[], added: string[]): string[] {
+  const seen = new Set(saved.map((a) => a.toLowerCase()));
+  return [...saved, ...added.filter((a) => !seen.has(a.toLowerCase()))];
+}
 
 /** A file's bytes as base64, the way Graph takes an attachment. */
 async function toBase64(blob: Blob): Promise<string> {
@@ -59,8 +71,15 @@ export function NotifyPanel({
   /** Told when a send run starts and ends, so that nothing outside rebuilds or closes the panel meanwhile. */
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const { user, getGraphMailAccessToken } = useAuth();
+  const { user, getGraphMailAccessToken, getGraphAccessToken } = useAuth();
+  /** Recipients added here for this send only, per company (they are not saved to Admin > Mail Notifications). */
+  const [extra, setExtra] = useState<Record<string, { to: string[]; cc: string[] }>>({});
+  /** Which list the next person picked for a company goes into. */
+  const [addTo, setAddTo] = useState<Record<string, "to" | "cc">>({});
   const [attach, setAttach] = useState(true);
+  /** The detail PDFs are not attached unless the sender ticks it: it is a second file the company may not need. */
+  const [attachDetail, setAttachDetail] = useState(false);
+  const hasDetails = items.some((i) => i.makeDetailPdf);
   const [status, setStatus] = useState<Record<string, Status>>({});
   /** The mail being previewed (nothing is sent), if the dialog is open. */
   const [preview, setPreview] = useState<Omit<MailPreviewProps, "onClose"> | null>(null);
@@ -79,11 +98,38 @@ export function NotifyPanel({
     const key = item.invoice.customerCode.toLowerCase();
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
+  /** Put a person picked from the registered users on this company's To or Cc, ticked. */
+  const addRecipient = (company: string, kind: "to" | "cc", address: string) => {
+    if (running.current) return;
+    const clean = address.trim();
+    const row = rows.find((r) => r.key === company);
+    // Already on this company's To or Cc (saved or added): once is enough, the same person is not put on both.
+    if (!clean || !row || [...row.to, ...row.cc].some((a) => a.toLowerCase() === clean.toLowerCase())) return;
+    setExtra((all) => {
+      const mine = all[company] ?? { to: [], cc: [] };
+      return { ...all, [company]: { ...mine, [kind]: [...mine[kind], clean] } };
+    });
+  };
+  const removeRecipient = (company: string, kind: "to" | "cc", address: string) => {
+    if (running.current) return;
+    setExtra((all) => {
+      const mine = all[company];
+      if (!mine) return all;
+      return { ...all, [company]: { ...mine, [kind]: mine[kind].filter((a) => a !== address) } };
+    });
+    // A stale "unticked" mark would otherwise hide the same address when it is added again.
+    setOff((current) => {
+      const next = new Set(current);
+      next.delete(addrKey(kind, company, address));
+      return next;
+    });
+  };
   const addrKey = (kind: "to" | "cc", company: string, address: string) => `${kind}|${company}|${address}`;
   const rows = [...groups.entries()].map(([key, list]) => {
     const customer = customers.find((c) => c.code.toLowerCase() === key);
-    const to = customer?.notifyTo ?? [];
-    const cc = customer?.notifyCc ?? [];
+    const saved = { to: customer?.notifyTo ?? [], cc: customer?.notifyCc ?? [] };
+    const to = mergeAddresses(saved.to, extra[key]?.to ?? []);
+    const cc = mergeAddresses(saved.cc, extra[key]?.cc ?? []);
     return {
       key,
       list,
@@ -102,7 +148,7 @@ export function NotifyPanel({
   /* Nothing may be re-ticked while mails are going out: the send reads the ticks as they were when it started. */
   const toggleAddress = (kind: "to" | "cc", company: string, address: string) =>
     setOff((current) => {
-      if (rows.some((r) => status[r.key]?.state === "sending")) return current;
+      if (running.current || rows.some((r) => status[r.key]?.state === "sending")) return current;
       const next = new Set(current);
       const key = addrKey(kind, company, address);
       if (next.has(key)) next.delete(key);
@@ -112,7 +158,7 @@ export function NotifyPanel({
   /** Tick or untick every address of the given companies at once. */
   const setRows = (targets: Row[], on: boolean) =>
     setOff((current) => {
-      if (rows.some((r) => status[r.key]?.state === "sending")) return current;
+      if (running.current || rows.some((r) => status[r.key]?.state === "sending")) return current;
       const next = new Set(current);
       for (const row of targets) {
         for (const address of row.to) (on ? next.delete(addrKey("to", row.key, address)) : next.add(addrKey("to", row.key, address)));
@@ -143,6 +189,7 @@ export function NotifyPanel({
 
   function previewRow(row: Row) {
     const withPdf = row.list.filter((item) => item.fileUrl || item.makePdf);
+    const details = attach && attachDetail ? row.list.filter((item) => item.makeDetailPdf) : [];
     const { subject, html } = buildInvoiceNotice({ ...noticeFor(row.list), attached: attach && withPdf.length > 0 });
     setPreview({
       to:
@@ -153,7 +200,9 @@ export function NotifyPanel({
             : `(no recipient is set for ${row.customer?.code ?? "this company"} - no mail would be sent)`,
       cc: row.ccSel.join("; "),
       subject: `${APP_SUBJECT_PREFIX} ${subject}`,
-      attachments: attach ? withPdf.map((item) => item.fileName ?? `${item.invoice.number}.pdf`) : [],
+      attachments: attach
+        ? [...withPdf.map((item) => item.fileName ?? `${item.invoice.number}.pdf`), ...details.map((item) => `${item.invoice.number}-detail.pdf`)]
+        : [],
       html,
     });
   }
@@ -179,17 +228,33 @@ export function NotifyPanel({
       setStatus((s) => ({ ...s, [row.key]: { state: "sending" } }));
       try {
         const pdfs: GraphFileAttachment[] = [];
+        let bytes = 0;
         if (attach) {
           for (const item of row.list) {
-            const blob = item.fileUrl ? await (await fetch(item.fileUrl)).blob() : item.makePdf ? await item.makePdf() : null;
-            if (!blob) continue;
-            pdfs.push({
-              "@odata.type": "#microsoft.graph.fileAttachment",
-              name: item.fileName ?? `${item.invoice.number}.pdf`,
-              contentType: "application/pdf",
-              contentBytes: await toBase64(blob),
-            });
+            const [blob, detail] = await Promise.all([
+              item.fileUrl ? fetch(item.fileUrl).then((r) => r.blob()) : item.makePdf ? item.makePdf() : Promise.resolve(null),
+              attachDetail && item.makeDetailPdf ? item.makeDetailPdf() : Promise.resolve(null),
+            ]);
+            for (const [file, name] of [
+              [blob, item.fileName ?? `${item.invoice.number}.pdf`],
+              [detail, `${item.invoice.number}-detail.pdf`],
+            ] as const) {
+              if (!file) continue;
+              bytes += file.size;
+              pdfs.push({ "@odata.type": "#microsoft.graph.fileAttachment", name, contentType: "application/pdf", contentBytes: await toBase64(file) });
+            }
           }
+        }
+        // One message carries a few MB at most; say so here rather than let Graph refuse the whole mail.
+        if (bytes > MAX_ATTACHMENT_BYTES) {
+          setStatus((s) => ({
+            ...s,
+            [row.key]: {
+              state: "failed",
+              message: `The attachments are ${(bytes / 1024 / 1024).toFixed(1)} MB, more than one mail can carry. Untick "Also attach the detail PDFs" or send this company's files from Outlook.`,
+            },
+          }));
+          continue;
         }
         const outcome = await sendInvoiceNotice(
           noticeFor(row.list),
@@ -208,7 +273,8 @@ export function NotifyPanel({
     }
   }
 
-  const sending = rows.some((r) => status[r.key]?.state === "sending");
+  /** From the Send press (the token is awaited before any row says "sending") to the end of the run. */
+  const sending = busy || rows.some((r) => status[r.key]?.state === "sending");
 
   return (
     <GlassCard className="p-4 md:p-6 space-y-4">
@@ -277,7 +343,7 @@ export function NotifyPanel({
                   </span>
                 )}
               </div>
-              {row.to.length > 0 ? (
+              {row.to.length > 0 || row.cc.length > 0 ? (
                 <div className="space-y-1 text-slate-600 dark:text-slate-300">
                   {(["to", "cc"] as const).map((kind) => {
                     const addresses = kind === "to" ? row.to : row.cc;
@@ -297,6 +363,20 @@ export function NotifyPanel({
                               />
                             )}
                             {address}
+                            {st.state !== "sent" && extra[row.key]?.[kind].includes(address) && (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${address}`}
+                                disabled={sending}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  removeRecipient(row.key, kind, address);
+                                }}
+                                className="rounded-full p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           </label>
                         ))}
                       </div>
@@ -308,12 +388,50 @@ export function NotifyPanel({
                 </div>
               ) : (
                 <p className="text-slate-500 dark:text-slate-400">
-                  No recipient is set for {row.customer?.code ?? "this company"}, so no mail will be sent. Set it in{" "}
+                  No recipient is set for {row.customer?.code ?? "this company"}, so no mail will be sent unless you add one below. To keep recipients, set them in{" "}
                   <Link href="/admin/notifications" className="underline">
                     Admin &gt; Mail Notifications
                   </Link>
                   .
                 </p>
+              )}
+              {st.state !== "sent" && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div role="group" aria-label="Add the person to" className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+                    {(["to", "cc"] as const).map((kind) => {
+                      const on = (addTo[row.key] ?? "to") === kind;
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={sending}
+                          onClick={() => setAddTo((all) => ({ ...all, [row.key]: kind }))}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors duration-300 ease-in-out ${
+                            on ? "bg-white dark:bg-slate-600 text-[#0057BC] dark:text-[#00A3DE] shadow-sm" : "text-slate-500 dark:text-slate-400"
+                          }`}
+                        >
+                          {kind === "to" ? "To" : "Cc"}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="w-72 max-w-full">
+                    {/* Always empty after a pick, so the next person can be searched straight away. */}
+                    <UserSearchSelect
+                      selectedUser={null}
+                      onSelect={(picked) => {
+                        if (picked) addRecipient(row.key, addTo[row.key] ?? "to", addressOf(picked));
+                      }}
+                      getAccessToken={getGraphAccessToken}
+                      placeholder="Add a registered user to this mail..."
+                      leadIcon="plus"
+                      registeredOnly
+                      disabled={sending}
+                      compact
+                    />
+                  </div>
+                </div>
               )}
               {st.state === "sent" && st.note && <p className="text-slate-500 dark:text-slate-400">{st.note}</p>}
               {st.state === "failed" && (
@@ -352,6 +470,12 @@ export function NotifyPanel({
           <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} className="w-4 h-4 accent-[#0057BC]" />
           Attach the PDFs
         </label>
+        {hasDetails && (
+          <label className={`inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 ${attach ? "cursor-pointer" : "opacity-40"}`}>
+            <input type="checkbox" checked={attach && attachDetail} disabled={!attach} onChange={(e) => setAttachDetail(e.target.checked)} className="w-4 h-4 accent-[#0057BC]" />
+            Also attach the detail PDFs
+          </label>
+        )}
       </div>
       {preview && <MailPreviewModal {...preview} onClose={() => setPreview(null)} />}
     </GlassCard>
