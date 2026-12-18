@@ -58,7 +58,7 @@ const FALLBACK_DESCRIPTION = "Reimbursement for the expense";
 const SORTS = {
   number: { label: "Number", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.number, b.number) },
   title: { label: "Title", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.title, b.title) },
-  customer: { label: "Customer", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.customerName, b.customerName) },
+  customer: { label: "Customer", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.customerCode || a.customerName, b.customerCode || b.customerName) },
   date: { label: "Date", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.invoiceDate, b.invoiceDate) },
   created: { label: "Created", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.createdOn ?? "", b.createdOn ?? "") },
   amount: { label: "Amount", compare: (a: SavedInvoice, b: SavedInvoice) => a.total - b.total },
@@ -664,10 +664,9 @@ export function SavedInvoices({
                   <NumberChips invoice={invoice} />
                 </td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
-                <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">
-                  {invoice.customerName}
-                  {/* The Excel's "To": the code, small, under the name (saves width). */}
-                  {invoice.customerCode && <span className="block text-xs text-slate-500 dark:text-slate-400">{invoice.customerCode}</span>}
+                {/* The abbreviation (the Excel's "Claim to" code) only; the full name is in the hover and still searchable. */}
+                <td className="py-2 pr-3 whitespace-nowrap text-slate-700 dark:text-slate-200" title={invoice.customerName || undefined}>
+                  {invoice.customerCode || invoice.customerName}
                 </td>
                 <td className="py-2 pr-3 hidden lg:table-cell text-slate-700 dark:text-slate-200">
                   <div className="max-w-[16rem] break-words" title={invoice.description || undefined}>
@@ -885,7 +884,7 @@ export function SavedInvoices({
                         <NumberChips invoice={invoice} />
                       </td>
                       <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName ? invoice.title : "-"}</td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName || "-"}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-slate-700 dark:text-slate-200" title={invoice.customerName || undefined}>{invoice.customerCode || invoice.customerName || "-"}</td>
                       <td className="py-2 pr-3 text-right tabular-nums">{invoice.total ? `¥${formatAmount(invoice.total, 0)}` : "-"}</td>
                       {showNotes && (
                         <td className="py-2 pr-3 text-slate-700 dark:text-slate-200 max-w-[16rem] break-words whitespace-pre-line">{invoice.descriptionNote || "-"}</td>
