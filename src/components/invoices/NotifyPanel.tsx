@@ -71,7 +71,7 @@ async function toBase64(blob: Blob): Promise<string> {
 export function NotifyPanel({
   items,
   customers,
-  title = "3. Send the notices to each site's accounting",
+  title = "3. Send Invoice to each site's accounting",
   onClose,
   onBusyChange,
 }: {

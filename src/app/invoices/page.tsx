@@ -330,7 +330,7 @@ export default function Page() {
           {claim && (
             <>
               <GlassCard className="p-4 md:p-6 space-y-4">
-                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review and issue</h2>
+                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Issue Invoice</h2>
                 <SheetWarnings warnings={sheetWarnings} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                   <label className="flex flex-col gap-1 text-sm text-slate-600 dark:text-slate-300">

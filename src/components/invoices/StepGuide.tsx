@@ -3,11 +3,11 @@ import { Check } from "lucide-react";
 const STEPS = [
   { title: "Upload", note: "Read the Excel file in your browser." },
   {
-    title: "Review and issue",
+    title: "Issue Invoice",
     note: "Saves the invoices and takes their numbers. No mail is sent.",
   },
   {
-    title: "Send the notices",
+    title: "Send Invoice",
     note: "Optional. A mail goes out only when you press Send.",
   },
 ] as const;
