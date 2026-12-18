@@ -17,7 +17,7 @@ import { NotifyPanel, type NotifyItem } from "./NotifyPanel";
 /**
  * Whether a horizontally scrolling box still has columns past its right edge.
  * The table keeps its width and scrolls on a narrow window, so the reader is told
- * (a fade and a "More columns" button) rather than left to guess.
+ * (a "More columns" button, with the edges left sharp) rather than left to guess.
  */
 function useMoreToTheRight() {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -801,7 +801,6 @@ export function SavedInvoices({
       </div>
       {table.moreLeft && (
         <>
-          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 top-9 w-12 bg-gradient-to-r from-white dark:from-[#1a1918] to-transparent" />
           <button
             type="button"
             onClick={() => table.boxRef.current?.scrollBy({ left: -400, behavior: "smooth" })}
@@ -814,7 +813,6 @@ export function SavedInvoices({
       )}
       {table.more && (
         <>
-          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 top-9 w-12 bg-gradient-to-l from-white dark:from-[#1a1918] to-transparent" />
           <button
             type="button"
             onClick={() => table.boxRef.current?.scrollBy({ left: 400, behavior: "smooth" })}
