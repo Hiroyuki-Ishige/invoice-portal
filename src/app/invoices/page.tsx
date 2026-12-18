@@ -13,6 +13,7 @@ import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
 import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
 import { StepGuide } from "@/components/invoices/StepGuide";
 import { StagedFilesButton, StagedFilesRow, keepStagedFiles, useStagedFiles } from "@/components/invoices/StagedFiles";
+import { ErrorNotice } from "@/components/ui/ErrorNotice";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -317,9 +318,7 @@ export default function Page() {
             </p>
             <ExcelDropZone id="claim-file" fileName={fileName} reading={reading} onFile={onFile} />
             {error && (
-              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                {error}
-              </p>
+              <ErrorNotice>{error}</ErrorNotice>
             )}
             {customerError && (
               <p role="alert" className="text-sm text-red-600 dark:text-red-400">
