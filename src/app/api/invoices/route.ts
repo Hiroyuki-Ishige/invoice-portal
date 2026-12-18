@@ -195,6 +195,8 @@ export async function POST(request: NextRequest) {
           [INVOICE_FIELDS.paymentTerms]: customer.paymentTerms,
           // Only when there is a page 2: a one-page invoice must still save before the column is topped up.
           ...(item.statement ? { [INVOICE_FIELDS.statement]: JSON.stringify(item.statement) } : {}),
+          // Only when something was added: the column exists after a Top up, and an invoice without a note must not need it.
+          ...(item.descriptionNote ? { [INVOICE_FIELDS.descriptionNote]: item.descriptionNote } : {}),
         });
         headerId = String(header[INVOICE_FIELDS.id]);
 
@@ -205,7 +207,7 @@ export async function POST(request: NextRequest) {
           [LINE_FIELDS.sourceRow]: item.claimTo,
           [`${lineNav}@odata.bind`]: `/${INVOICE_ENTITY_SET}(${headerId})`,
         });
-        saved.push(mapDataverseToInvoice(header));
+        saved.push({ ...mapDataverseToInvoice(header), descriptionNote: item.descriptionNote });
         itemIndexes.push(index);
       } catch (error) {
         console.error(`[Invoices API] Could not save ${item.claimTo}:`, error);

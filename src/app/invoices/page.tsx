@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import useSWR, { mutate } from "swr";
@@ -10,6 +10,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
 import { InvoiceTabs } from "@/components/invoices/InvoiceTabs";
 import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
+import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
+import { StepGuide } from "@/components/invoices/StepGuide";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -62,6 +64,7 @@ export default function Page() {
   const [reading, setReading] = useState(false);
   const [dateText, setDateText] = useState("");
   const [titles, setTitles] = useState<Record<string, DocumentTitle>>({});
+  const descNotes = useDescriptionNotes();
   const [building, setBuilding] = useState(false);
   /** Set once something has been issued from the file on screen; a new file starts over. The Issue button stays off until then (a second press would take new numbers for the same documents). */
   const [issuedDone, setIssuedDone] = useState(false);
@@ -95,6 +98,7 @@ export default function Page() {
     setRd(null);
     setIssueFailures([]);
     clearBuilt();
+    descNotes.reset();
   }
 
   async function onFile(file: File) {
@@ -103,6 +107,7 @@ export default function Page() {
     setClaim(null);
     setRd(null);
     clearBuilt();
+    descNotes.reset();
     setFileName(file.name);
     setReading(true);
     try {
@@ -190,6 +195,11 @@ export default function Page() {
     setIssueFailures([]);
     clearBuilt();
     try {
+      const tooLong = await noteTooLong(creatable.map((row) => ({ label: row.claimTo, note: descNotes.noteOf(row.key) })));
+      if (tooLong) {
+        setError(tooLong);
+        return;
+      }
       const response = await fetch("/api/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -200,6 +210,7 @@ export default function Page() {
             claimTo: row.claimTo,
             title: titleOf(row),
             description: row.description,
+            descriptionNote: descNotes.noteOf(row.key),
             amount: documentAmount(row.amount),
             ...(row.statement ? { statement: row.statement } : {}),
           })),
@@ -260,6 +271,7 @@ export default function Page() {
           monthLabel: formatMonthLabel(claim.claimMonth),
           customer,
           description: row.description,
+          descriptionNote: descNotes.noteOf(row.key),
           amount: documentAmount(row.amount),
           statement: row.statement,
         })
@@ -286,6 +298,8 @@ export default function Page() {
             </p>
           </div>
 
+          <StepGuide current={claim ? (issuedDone ? 3 : 2) : 1} />
+
           <GlassCard className="p-4 md:p-6 space-y-3">
             <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">1. Upload the Excel file</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -307,7 +321,7 @@ export default function Page() {
           {claim && (
             <>
               <GlassCard className="p-4 md:p-6 space-y-4">
-                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review</h2>
+                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review and issue</h2>
                 <SheetWarnings warnings={sheetWarnings} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                   <label className="flex flex-col gap-1 text-sm text-slate-600 dark:text-slate-300">
@@ -337,7 +351,8 @@ export default function Page() {
                         <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
                         <th className="py-2 pr-3 font-semibold">Title</th>
                         <th className="py-2 pr-3 font-semibold">Number</th>
-                        <th className="py-2 font-semibold">PDF</th>
+                        <th className="py-2 pr-3 font-semibold">PDF</th>
+                        <th className="py-2 font-semibold">Description</th>
                       </tr>
                     </thead>
                     {/*
@@ -351,7 +366,7 @@ export default function Page() {
                         {groups.length > 1 && (
                           <tr>
                             <th
-                              colSpan={6}
+                              colSpan={7}
                               scope="colgroup"
                               className={`pb-1 text-left text-xs font-semibold text-[#0057BC] dark:text-[#00A3DE] ${groupIndex > 0 ? "pt-6" : "pt-3"}`}
                             >
@@ -362,7 +377,8 @@ export default function Page() {
                         {group.rows.map((row) => {
                         const { customer } = row;
                         return (
-                        <tr key={row.key} className="border-b border-slate-100 dark:border-slate-800 align-middle">
+                        <Fragment key={row.key}>
+                        <tr className="border-b border-slate-100 dark:border-slate-800 align-middle">
                           <td className="py-2 pr-3 font-medium text-[#2D2A28] dark:text-white">
                             {row.claimTo}
                             {(row.statement || row.amount < 0) && (
@@ -444,7 +460,12 @@ export default function Page() {
                               </a>
                             )}
                           </td>
+                          <td className="py-2">
+                            {customer && <DescriptionNoteButton notes={descNotes} rowKey={row.key} label={row.claimTo} disabled={issuedDone} />}
+                          </td>
                         </tr>
+                        <DescriptionNoteRow notes={descNotes} rowKey={row.key} label={row.claimTo} colSpan={7} disabled={issuedDone} />
+                        </Fragment>
                         );
                         })}
                         <tr>
@@ -454,7 +475,7 @@ export default function Page() {
                           <td className="pt-3 text-right font-semibold tabular-nums text-[#2D2A28] dark:text-white">
                             {yenSigned(group.total)}
                           </td>
-                          <td colSpan={3} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
+                          <td colSpan={4} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
                             {group.check}
                           </td>
                         </tr>
@@ -486,6 +507,11 @@ export default function Page() {
                 {issueFailures.length > 0 && (
                   <p role="alert" className="w-full text-sm text-red-600 dark:text-red-400">
                     Some could not be saved: {issueFailures.join("; ")}. Check the list below before issuing them again.
+                  </p>
+                )}
+                {canBuild && !building && (
+                  <p className="w-full text-xs text-slate-500 dark:text-slate-400">
+                    Issuing only saves the invoices and takes their numbers. <strong className="font-semibold">No mail is sent</strong> - you choose what to send in step 3.
                   </p>
                 )}
                 {!canBuild && !building && (

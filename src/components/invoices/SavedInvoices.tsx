@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Download, FileSearch, FileText, Loader2, Mail, Paperclip, Search, Trash2 } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Ban, ChevronDown, ChevronLeft, ChevronRight, Check, Download, FileSearch, FileText, Loader2, Mail, Paperclip, Search, StickyNote, Trash2 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { BusyRing, LoadingBlock } from "@/components/ui/Loading";
 import { useAuth } from "@/components/providers/AuthProvider";
@@ -119,6 +119,13 @@ const SOURCE_FILTERS = [
   { key: "other", label: "Not Ad-hoc" },
 ] as const;
 
+/** Which issued invoices the list shows, by whether the notice mail has gone out. */
+const MAIL_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "sent", label: "Sent" },
+  { key: "unsent", label: "Not sent" },
+] as const;
+
 /** Saved invoices: find one, download its PDF again, cancel it. Cancelled ones are put away in their own box below. */
 export function SavedInvoices({
   selectedReserved = [],
@@ -176,7 +183,11 @@ export function SavedInvoices({
     if (top !== undefined) setMinHeight(Math.max(0, window.innerHeight - top));
   };
   const needle = query.trim().toLowerCase();
+  /** The note under the description (uploaded invoices only) is rare, so its column is off until asked for. */
+  const [showNotes, setShowNotes] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<(typeof SOURCE_FILTERS)[number]["key"]>("all");
+  const [mailFilter, setMailFilter] = useState<(typeof MAIL_FILTERS)[number]["key"]>("all");
+  const mailMatches = (i: SavedInvoice) => mailFilter === "all" || Boolean(i.noticeSentOn) === (mailFilter === "sent");
   const narrowed = needle !== "" || sourceFilter !== "all";
   const matches = (i: SavedInvoice) =>
     (sourceFilter === "all" || (i.source === "uploaded") === (sourceFilter === "adhoc")) &&
@@ -186,7 +197,7 @@ export function SavedInvoices({
   // Reserved numbers have their own block above the list, where the search and the order do not reach them.
   const reserved = (data?.invoices ?? []).filter((i) => i.status === "draft").sort((a, b) => byText(a.number, b.number));
   const issued = (data?.invoices ?? []).filter((i) => i.status !== "draft");
-  const shown = issued.filter(matches).sort(inOrder);
+  const shown = issued.filter(matches).filter(mailMatches).sort(inOrder);
   const cancelledShown = (cancelledData?.invoices ?? []).filter(matches).sort(inOrder);
 
   const notifiable = shown.filter((i) => i.status === "issued");
@@ -425,7 +436,7 @@ export function SavedInvoices({
     <GlassCard className="p-4 md:p-6 space-y-4 lg:w-[min(calc(100vw-8rem),88rem)] lg:ml-[calc((100%-min(100vw-8rem,88rem))/2)]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">Saved invoices</h2>
-        <div role="group" aria-label="Show invoices" className="inline-flex gap-1 rounded-full bg-slate-100 dark:bg-slate-800 p-1 sm:mr-auto">
+        <div role="group" aria-label="Show invoices" className="inline-flex gap-1 rounded-full bg-slate-100 dark:bg-slate-800 p-1">
           {SOURCE_FILTERS.map(({ key, label }) => (
             <button
               key={key}
@@ -445,6 +456,39 @@ export function SavedInvoices({
             </button>
           ))}
         </div>
+        <div role="group" aria-label="Show by mail status" className="inline-flex gap-1 rounded-full bg-slate-100 dark:bg-slate-800 p-1 sm:mr-auto lg:mr-0">
+          {MAIL_FILTERS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={mailFilter === key}
+              onClick={() => {
+                holdPlace();
+                setMailFilter(key);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-all duration-300 ease-in-out ${
+                mailFilter === key
+                  ? "bg-white dark:bg-slate-950 text-[#0057BC] dark:text-[#00A3DE] shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-[#2D2A28] dark:hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-pressed={showNotes}
+          onClick={() => setShowNotes((v) => !v)}
+          className={`hidden lg:inline-flex lg:mr-auto items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold whitespace-nowrap transition-all duration-300 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0057BC]/40 ${
+            showNotes
+              ? "bg-[#0057BC] text-white border-[#0057BC] hover:bg-[#004494] dark:bg-[#00A3DE] dark:border-[#00A3DE] dark:text-slate-950"
+              : "bg-white dark:bg-slate-900 text-[#0057BC] dark:text-[#00A3DE] border-[#0057BC]/50 dark:border-[#00A3DE]/50 hover:bg-[#0057BC]/10 dark:hover:bg-[#00A3DE]/15"
+          }`}
+        >
+          <StickyNote className="h-4 w-4" aria-hidden="true" />
+          {showNotes ? "Hide notes" : "Show notes"}
+        </button>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
@@ -590,6 +634,7 @@ export function SavedInvoices({
               <th className="py-2 pr-3 font-semibold">Title</th>
               <th className="py-2 pr-3 font-semibold">Customer</th>
               <th className="py-2 pr-3 font-semibold hidden lg:table-cell">Description</th>
+              {showNotes && <th className="py-2 pr-3 font-semibold hidden lg:table-cell">Note</th>}
               <th className="py-2 pr-3 font-semibold">Date</th>
               <th className="py-2 pr-3 font-semibold whitespace-nowrap">Created</th>
               <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
@@ -628,21 +673,34 @@ export function SavedInvoices({
                     {invoice.description || "-"}
                   </div>
                 </td>
+                {showNotes && (
+                  <td className="py-2 pr-3 hidden lg:table-cell text-slate-700 dark:text-slate-200">
+                    <div className="max-w-[16rem] break-words whitespace-pre-line animate-[fadeIn_0.3s_ease-in-out]">{invoice.descriptionNote || "-"}</div>
+                  </td>
+                )}
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{invoice.invoiceDate}</td>
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                   {localStamp(invoice.createdOn) || "-"}
                 </td>
                 <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(invoice.total, 0)}</td>
                 <td className="py-2 pr-3" title={invoice.status === "cancelled" ? invoice.cancelReason : undefined}>
-                  {/* Filled when it stands, outlined when it does not - one hue (rule 33). */}
+                  {/* One mark: an issued invoice is Sent (soft blue, with a tick) or Not sent (a hollow dot and plain text, quiet until it matters); a cancelled one says so. One hue (rule 33). */}
                   <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
-                      invoice.status === "issued"
-                        ? "bg-[#0057BC]/10 text-[#0057BC] border-[#0057BC]/30 dark:bg-[#00A3DE]/15 dark:text-[#00A3DE] dark:border-[#00A3DE]/40"
-                        : "bg-white text-[#2D2A28] border-[#2D2A28]/40 dark:bg-transparent dark:text-slate-300 dark:border-slate-500"
+                    tabIndex={invoice.status === "issued" ? 0 : undefined}
+                    className={`relative group/tip inline-flex items-center gap-1.5 whitespace-nowrap rounded-full py-0.5 text-xs font-medium ${
+                      invoice.status !== "issued"
+                        ? "px-2 border bg-white text-[#2D2A28] border-[#2D2A28]/40 dark:bg-transparent dark:text-slate-300 dark:border-slate-500"
+                        : invoice.noticeSentOn
+                          ? "px-2 bg-[#0057BC]/10 text-[#0057BC] dark:bg-[#00A3DE]/15 dark:text-[#00A3DE]"
+                          : "text-slate-600 dark:text-slate-300"
                     }`}
-                 >
-                    {STATUS_LABELS[invoice.status]}
+                  >
+                    {invoice.status === "issued" && invoice.noticeSentOn && <Check className="h-3 w-3" aria-hidden="true" />}
+                    {invoice.status === "issued" && !invoice.noticeSentOn && (
+                      <span className="h-2 w-2 rounded-full border-[1.5px] border-slate-400 dark:border-slate-500" aria-hidden="true" />
+                    )}
+                    {invoice.status !== "issued" ? STATUS_LABELS[invoice.status] : invoice.noticeSentOn ? "Sent" : "Not sent"}
+                    {invoice.status === "issued" && <Tip>{invoice.noticeSentOn ? `Notice mail sent ${localStamp(invoice.noticeSentOn)}` : "Issued; the notice mail has not been sent yet"}</Tip>}
                   </span>
                 </td>
                 <td className="py-2 whitespace-nowrap">
@@ -807,6 +865,7 @@ export function SavedInvoices({
                     <th className="py-2 pr-3 font-semibold">Number</th>
                     <th className="py-2 pr-3 font-semibold">Title</th>
                     <th className="py-2 pr-3 font-semibold">Customer</th>
+                    {showNotes && <th className="py-2 pr-3 font-semibold">Note</th>}
                     <th className="py-2 pr-3 font-semibold">Date</th>
                     <th className="py-2 pr-3 font-semibold whitespace-nowrap">Created</th>
                     <th className="py-2 pr-3 font-semibold whitespace-nowrap">Cancelled</th>
@@ -826,6 +885,9 @@ export function SavedInvoices({
                       </td>
                       <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName ? invoice.title : "-"}</td>
                       <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName || "-"}</td>
+                      {showNotes && (
+                        <td className="py-2 pr-3 text-slate-700 dark:text-slate-200 max-w-[16rem] break-words whitespace-pre-line">{invoice.descriptionNote || "-"}</td>
+                      )}
                       <td className="py-2 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{invoice.customerName ? invoice.invoiceDate : "-"}</td>
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                         {localStamp(invoice.createdOn) || "-"}

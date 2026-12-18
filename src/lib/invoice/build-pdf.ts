@@ -1,3 +1,4 @@
+import { MAX_NOTE_LINES, noteLines } from "./description-note";
 import { formatAmount } from "../utils/format";
 import { signedAmount, type InvoiceTitle } from "./invoice-record";
 import { yenSigned, type Statement } from "./statement-record";
@@ -28,6 +29,8 @@ export interface InvoicePdfInput {
   paymentTerms: string;
   /** `Reimbursement for the expense` */
   description: string;
+  /** Extra lines under the description, one per line (`description-note.ts`); empty for none. */
+  descriptionNote?: string;
   /** `Oct-26` */
   monthLabel: string;
   /** Whole yen. */
@@ -71,6 +74,20 @@ const TABLE_RIGHT = 543.7;
  * needs it. Set in Helvetica: the original is in MS P Gothic, but nothing printed here is
  * Japanese, so no font has to be embedded and the file stays at a few KB.
  */
+/**
+ * How many printed lines a description note takes once each line is wrapped to the Description column - the
+ * number that must stay within `MAX_NOTE_LINES`. The screens ask this **before** issuing: a note that does not
+ * fit is refused, not cut off in the PDF (the record keeps every line, the PDF would drop the last).
+ */
+export async function countWrappedNoteLines(note: string): Promise<number> {
+  const { default: jsPDF } = await import("jspdf");
+  const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H] });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(12);
+  const width = COL_DESC_END - 66.144 - 4;
+  return noteLines(note).reduce((total, line) => total + (doc.splitTextToSize(line, width) as string[]).length, 0);
+}
+
 export async function buildInvoicePdf(input: InvoicePdfInput): Promise<Uint8Array> {
   // A negative claim is a CREDIT NOTE with the amount printed as it is (`documentAmount`); a minus here means a caller skipped that.
   if (input.amount < 0) throw new Error(`An amount below zero (${input.amount}) reached the PDF; it should be a CREDIT NOTE of ${-input.amount}.`);
@@ -152,6 +169,9 @@ export async function buildInvoicePdf(input: InvoicePdfInput): Promise<Uint8Arra
   if (descWidth > descMaxWidth) doc.setFontSize(Math.max(8, (12 * descMaxWidth) / descWidth));
   text(input.description, 66.144, 438.43);
   doc.setFontSize(12);
+  // Lines added by hand go under the first one, each wrapped to the column; what does not fit is left off, never printed over the Total.
+  const wrapped = noteLines(input.descriptionNote ?? "").flatMap((line) => doc.splitTextToSize(line, descMaxWidth) as string[]);
+  wrapped.slice(0, MAX_NOTE_LINES).forEach((line, i) => text(line, 66.144, 438.43 - 15 * (i + 1)));
   text(input.monthLabel, monthCentre, 438.43, { align: "center" });
   text(yen, amountRight, 438.43, { align: "right" });
 

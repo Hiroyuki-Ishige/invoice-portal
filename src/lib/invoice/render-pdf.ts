@@ -42,6 +42,7 @@ export async function renderPdf(invoice: SavedInvoice, description: string): Pro
     },
     paymentTerms: invoice.paymentTerms,
     description,
+    descriptionNote: invoice.descriptionNote,
     monthLabel: invoice.monthLabel,
     amount: invoice.total,
     logoPng,
@@ -71,6 +72,7 @@ export async function renderDraftPdf(draft: {
   monthLabel: string;
   customer: Customer;
   description: string;
+  descriptionNote?: string;
   amount: number;
   statement?: Statement | null;
 }): Promise<Blob> {
@@ -87,6 +89,7 @@ export async function renderDraftPdf(draft: {
     },
     paymentTerms: draft.customer.paymentTerms,
     description: draft.description,
+    descriptionNote: draft.descriptionNote,
     monthLabel: draft.monthLabel,
     amount: draft.amount,
     logoPng,

@@ -67,7 +67,7 @@ export const MAX_ATTACHMENT_BYTES = Math.floor(
 );
 
 /**
- * What may be attached: pictures and PDFs.
+ * What may be attached: pictures, PDFs and the documents an invoice travels with (Excel, Word, csv, text).
  *
  * Not a security control - this sends from the person's own mailbox, and
  * anything refused here can be sent from Outlook in ten seconds. It is a
@@ -82,10 +82,18 @@ export const ACCEPTED_ATTACHMENT_TYPES: Readonly<Record<string, string>> = {
   webp: "image/webp",
   heic: "image/heic",
   pdf: "application/pdf",
+  // Supporting documents an invoice may travel with (the notice mail's extra files).
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
+  xls: "application/vnd.ms-excel",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  doc: "application/msword",
+  csv: "text/csv",
+  txt: "text/plain",
 };
 
 /** For the file input's `accept`, so the picker offers the right things first. */
-export const ATTACHMENT_ACCEPT_ATTR = ".png,.jpg,.jpeg,.gif,.webp,.heic,.pdf,image/*,application/pdf";
+export const ATTACHMENT_ACCEPT_ATTR = ".png,.jpg,.jpeg,.gif,.webp,.heic,.pdf,.xlsx,.xlsm,.xls,.docx,.doc,.csv,.txt,image/*,application/pdf";
 
 /** The same list as a `Map`, so a key from outside cannot reach a prototype. */
 const ACCEPTED_TYPE_BY_EXTENSION = new Map<string, string>(
@@ -106,7 +114,7 @@ export function attachmentTypeOf(fileName: string): string | null {
   /* A `Map`, because the key is the tail of a **file name** (rule 4): on a plain
      object, `ACCEPTED_ATTACHMENT_TYPES["constructor"]` is the `Object` function,
      which is truthy - so `?? null` never fires and `payload.constructor` passes
-     the "picture or PDF" screen with a function where its content type should
+     the allowed-type screen with a function where its content type should
      be. The bytes were never the risk; the screen quietly saying yes was. */
   return ACCEPTED_TYPE_BY_EXTENSION.get(extension) ?? null;
 }
@@ -144,7 +152,7 @@ export function screenAttachment(
   const contentType = attachmentTypeOf(name);
   if (!contentType) {
     return {
-      problem: `${name} is not a picture or a PDF. Send that one from Outlook if it is intended.`,
+      problem: `${name} is not a picture, PDF, Excel, Word or text file. Send that one from Outlook if it is intended.`,
     };
   }
   if (file.size <= 0) {

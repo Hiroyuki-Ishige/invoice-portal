@@ -60,6 +60,7 @@ const toRequest = (entry: Entry) => ({
   title: entry.title,
   customerCode: entry.customerCode,
   description: entry.description,
+  descriptionNote: entry.descriptionNote,
   monthLabel: entry.monthLabel,
   amount: Number(entry.amount.replace(/[,\s]/g, "")),
 });
@@ -488,6 +489,15 @@ export default function Page() {
                           <label className={`${label} sm:col-span-2 md:col-span-4`}>
                             Description
                             <input className={FIELD} value={entry.description} onChange={(e) => update(entry.key, { description: e.target.value })} />
+                          </label>
+                          <label className={`${label} sm:col-span-2 md:col-span-4`}>
+                            Description note (optional, the lines under the description)
+                            <textarea
+                              rows={2}
+                              className={FIELD}
+                              value={entry.descriptionNote}
+                              onChange={(e) => update(entry.key, { descriptionNote: e.target.value })}
+                            />
                           </label>
                         </fieldset>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{numberNote(entry, known)}</p>

@@ -18,6 +18,11 @@ import { cookies } from "next/headers";
 import { DATAVERSE_COOKIES } from "@/lib/providers/dataverse/middleware";
 import { checkSuperAdmin, deniedResponse } from "@/lib/auth/require-signed-in";
 import {
+  ATTACHMENT_FIELDS,
+  ATTACHMENT_INVOICE_LOOKUP,
+  ATTACHMENT_INVOICE_RELATIONSHIP,
+  ATTACHMENT_LOGICAL_NAME,
+  ATTACHMENT_NAME_LIMIT,
   INVOICE_FIELDS,
   INVOICE_LIMITS,
   INVOICE_LOGICAL_NAME,
@@ -101,6 +106,15 @@ const dateOnlyColumn = (schemaName: string, title: string, required = false) => 
   DisplayName: label(title),
 });
 
+const dateTimeColumn = (schemaName: string, title: string) => ({
+  "@odata.type": `${ODATA}.DateTimeAttributeMetadata`,
+  SchemaName: schemaName,
+  RequiredLevel: level(false),
+  Format: "DateAndTime",
+  DateTimeBehavior: { Value: "UserLocal" },
+  DisplayName: label(title),
+});
+
 const choiceColumn = (schemaName: string, title: string, options: Array<[number, string]>, required = false) => ({
   "@odata.type": `${ODATA}.PicklistAttributeMetadata`,
   SchemaName: schemaName,
@@ -161,6 +175,8 @@ const INVOICE_TABLE: TableDef = {
       [SOURCE_VALUES.generated, "Generated"],
       [SOURCE_VALUES.uploaded, "Uploaded"],
     ]),
+    memoColumn(F.descriptionNote, "Description note", L.descriptionNote),
+    dateTimeColumn(F.noticeSentOn, "Notice sent on"),
     fileColumn(F.file, "Invoice PDF"),
     fileColumn(F.detailFile, "Detail PDF"),
   ],
@@ -179,6 +195,15 @@ const LINE_TABLE: TableDef = {
   ],
 };
 
+const ATTACHMENT_TABLE: TableDef = {
+  logicalName: ATTACHMENT_LOGICAL_NAME,
+  title: "Invoice Attachment",
+  plural: "Invoice Attachments",
+  description: "Extra files kept with an invoice",
+  primary: stringColumn(ATTACHMENT_FIELDS.name, "File name", ATTACHMENT_NAME_LIMIT, true, true),
+  columns: [integerColumn(ATTACHMENT_FIELDS.size, "Size (bytes)", true), fileColumn(ATTACHMENT_FIELDS.file, "File")],
+};
+
 const SEQUENCE_TABLE: TableDef = {
   logicalName: SEQUENCE_LOGICAL_NAME,
   title: "Invoice Sequence",
@@ -188,7 +213,13 @@ const SEQUENCE_TABLE: TableDef = {
   columns: [integerColumn(SEQUENCE_FIELDS.fiscalYear, "Fiscal year", true), integerColumn(SEQUENCE_FIELDS.lastSequence, "Last sequence", true)],
 };
 
-const TABLES = [INVOICE_TABLE, LINE_TABLE, SEQUENCE_TABLE] as const;
+const TABLES = [INVOICE_TABLE, LINE_TABLE, SEQUENCE_TABLE, ATTACHMENT_TABLE] as const;
+
+/** The tables that point at an invoice: each needs a lookup (a one-to-many relationship, which creates the column). */
+const INVOICE_CHILDREN = [
+  { logicalName: LINE_LOGICAL_NAME, lookup: LINE_INVOICE_LOOKUP, relationship: LINE_INVOICE_RELATIONSHIP },
+  { logicalName: ATTACHMENT_LOGICAL_NAME, lookup: ATTACHMENT_INVOICE_LOOKUP, relationship: ATTACHMENT_INVOICE_RELATIONSHIP },
+] as const;
 
 function headers(token: string, json = false): Record<string, string> {
   return {
@@ -270,8 +301,10 @@ async function readStatus(token: string): Promise<Status> {
       if (!names.has(column.SchemaName)) missing.push(`${table.logicalName}.${column.SchemaName}`);
     }
   }
-  const lineNames = tables[LINE_LOGICAL_NAME];
-  if (lineNames && !lineNames.has(LINE_INVOICE_LOOKUP)) missing.push(`${LINE_LOGICAL_NAME}.${LINE_INVOICE_LOOKUP} (lookup to invoice)`);
+  for (const child of INVOICE_CHILDREN) {
+    const names = tables[child.logicalName];
+    if (names && !names.has(child.lookup)) missing.push(`${child.logicalName}.${child.lookup} (lookup to invoice)`);
+  }
   const invoiceNames = tables[INVOICE_LOGICAL_NAME];
   if (invoiceNames) {
     const keyExists = await readNumberKeyExists(token);
@@ -365,18 +398,19 @@ export async function POST() {
       }
     }
 
-    // The lookup from a line to its invoice: a one-to-many relationship, which creates the column.
-    const lineNames = await readColumnNames(token, LINE_LOGICAL_NAME);
+    // The lookup from a child row (a line, an attachment) to its invoice: a one-to-many relationship, which creates the column.
     const invoiceNames = await readColumnNames(token, INVOICE_LOGICAL_NAME);
-    if (lineNames && invoiceNames && !lineNames.has(LINE_INVOICE_LOOKUP)) {
+    for (const child of INVOICE_CHILDREN) {
+      const childNames = await readColumnNames(token, child.logicalName);
+      if (!childNames || !invoiceNames || childNames.has(child.lookup)) continue;
       const response = await fetch(`${API}/RelationshipDefinitions`, {
         method: "POST",
         headers: headers(token, true),
         body: JSON.stringify({
           "@odata.type": `${ODATA}.OneToManyRelationshipMetadata`,
-          SchemaName: LINE_INVOICE_RELATIONSHIP,
+          SchemaName: child.relationship,
           ReferencedEntity: INVOICE_LOGICAL_NAME,
-          ReferencingEntity: LINE_LOGICAL_NAME,
+          ReferencingEntity: child.logicalName,
           CascadeConfiguration: {
             Assign: "NoCascade",
             Delete: "Restrict",
@@ -389,16 +423,16 @@ export async function POST() {
             "@odata.type": `${ODATA}.LookupAttributeMetadata`,
             AttributeType: "Lookup",
             AttributeTypeName: { Value: "LookupType" },
-            SchemaName: LINE_INVOICE_LOOKUP,
+            SchemaName: child.lookup,
             RequiredLevel: level(false),
             DisplayName: label("Invoice"),
           },
         }),
       });
-      if (response.ok) added.push(`${LINE_LOGICAL_NAME}.${LINE_INVOICE_LOOKUP} (lookup)`);
+      if (response.ok) added.push(`${child.logicalName}.${child.lookup} (lookup)`);
       else {
-        console.error("[Setup API] Failed to create the line -> invoice lookup:", (await response.text()).substring(0, 400));
-        failed.push(`${LINE_LOGICAL_NAME}.${LINE_INVOICE_LOOKUP} (lookup)`);
+        console.error(`[Setup API] Failed to create the ${child.logicalName} -> invoice lookup:`, (await response.text()).substring(0, 400));
+        failed.push(`${child.logicalName}.${child.lookup} (lookup)`);
       }
     }
 

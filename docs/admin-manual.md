@@ -29,7 +29,10 @@ Dataverse の権限が足りなければ書き込みは 403 で止まる。
 |---|---|---|
 | `hi_invoice` / `hi_invoiceline` / `hi_invoicesequence` | Read, Create, Write, Append, Append To | Read |
 | `hi_invoice` (予約番号の削除) / `hi_invoicecustomer` / `hi_invoiceuserprofile` | 上に加えて Delete | Read |
+| `hi_invoiceattachment` (請求書に残す追加ファイル、2026-12-18) | Read, Create, Write, Append, Append To, **Delete** (添付の取り外し) | Read |
 | Currency (`transactioncurrency`) | Read | Read |
+
+**`hi_invoiceattachment` は Admin > Setup で作った後、`Invoice Portal Editor` / `Reader` のロールに上の権限を足す** (足すまでは添付の保存が 403 になる)。
 
 人の出入りは **Entra のグループのメンバーを足し引きするだけ**。Dataverse 側の作業は要らない。
 
