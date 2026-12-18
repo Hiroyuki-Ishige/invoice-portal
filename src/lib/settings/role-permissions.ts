@@ -21,7 +21,7 @@
  * must not reset everybody else's table.
  */
 
-import { queryDataverseRawAll } from "@/lib/providers/dataverse/client";
+import { DataverseError, queryDataverseRawAll } from "@/lib/providers/dataverse/client";
 import { APPSETTING_ENTITY_SET } from "@/lib/settings/budget-period";
 import { DEFAULT_PERMISSIONS, parsePermissions, type PermissionTable } from "@/lib/auth/permissions";
 
@@ -35,6 +35,8 @@ interface Reading {
   stored: boolean;
   /** `false` only when no read has ever answered in this process. */
   readable: boolean;
+  /** The read failed because Dataverse refused the token (401): the session ended, which is not "try again in a moment". */
+  expired?: boolean;
 }
 
 let cache: (Reading & { expiresAt: number }) | null = null;
@@ -75,6 +77,8 @@ export async function rolePermissions(token: string): Promise<Reading> {
   } catch (error) {
     // Nothing is cached: the next caller asks again.
     console.warn("[Role Permissions] The table could not be read:", error instanceof Error ? error.message : error);
-    return lastGood ?? { table: DEFAULT_PERMISSIONS, stored: false, readable: false };
+    return (
+      lastGood ?? { table: DEFAULT_PERMISSIONS, stored: false, readable: false, expired: error instanceof DataverseError && error.status === 401 }
+    );
   }
 }

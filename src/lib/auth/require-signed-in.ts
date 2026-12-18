@@ -645,6 +645,10 @@ export async function checkAdmin(): Promise<PrivilegedCheck> {
   return allowed ? { user: allowed } : { user: null, reason: "not_permitted" };
 }
 
+/** What a person sees when the session has ended: it says what to do, because "sign in again" alone left people stuck. */
+export const SESSION_ENDED_MESSAGE =
+  "Your session has ended (you were away for a long time). Refresh this page, or click Sign Out at the top right and sign in again.";
+
 /**
  * The refusal, as the two different problems they are.
  *
@@ -656,7 +660,7 @@ export async function checkAdmin(): Promise<PrivilegedCheck> {
 export function deniedResponse(reason: DenialReason | undefined): NextResponse {
   return reason === "not_signed_in"
     ? NextResponse.json(
-        { error: "Session expired - sign in again", code: "SESSION_EXPIRED" },
+        { error: SESSION_ENDED_MESSAGE, code: "SESSION_EXPIRED" },
         { status: 401 }
       )
     : NextResponse.json({ error: "Forbidden - admin access required" }, { status: 403 });
@@ -690,6 +694,8 @@ export async function checkArea(
   /* A table nobody could read is not a table that allows everything: the
      write is refused, and would not have reached Dataverse either. */
   if (!permissions.readable) {
+    // The token Dataverse refused is a session that ended (away for a day, say): say so, not "try again".
+    if (permissions.expired) return { user: null, reason: "not_signed_in" };
     return {
       user: null,
       reason: "not_permitted",
