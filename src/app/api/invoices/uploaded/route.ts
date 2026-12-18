@@ -139,6 +139,8 @@ export async function POST(request: NextRequest) {
         [INVOICE_FIELDS.customerAddress]: customer.addressLines.join("\n"),
         [INVOICE_FIELDS.customerTradingPartnerId]: customer.tradingPartnerId,
         [INVOICE_FIELDS.paymentTerms]: customer.paymentTerms,
+        // Only when there is one: the column exists after a Top up, and an invoice without a note must not need it.
+        ...(req.descriptionNote ? { [INVOICE_FIELDS.descriptionNote]: req.descriptionNote } : {}),
       },
       typeof etag === "string" ? etag : "*"
     );

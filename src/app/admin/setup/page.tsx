@@ -192,7 +192,7 @@ export default function AdminSetupPage() {
           <div className="space-y-4">
             <TableCard title="User table (Invoice Portal users)" endpoint="/api/admin/setup/userprofile-table" />
             <TableCard title="Invoice Customer table" endpoint="/api/admin/setup/customer-table" />
-            <TableCard title="Invoice tables (Invoice, Invoice Line, Invoice Sequence)" endpoint="/api/admin/setup/invoice-tables" />
+            <TableCard title="Invoice tables (Invoice, Invoice Line, Invoice Sequence, Invoice Attachment)" endpoint="/api/admin/setup/invoice-tables" />
             <InvoiceNumbersCard />
           </div>
         </div>

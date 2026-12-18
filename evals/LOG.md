@@ -204,3 +204,13 @@
 - 直したこと: 行のメールボタンは、メールを送っている最中 (`sendingNotice`) だけ薄くする (読み込み中は押せないが見た目は変えない)。読み込み中の枠に `min-h-[25rem]` を付け、送信画面の高さに近づけた。
 - 直した後 (同じ手順): 薄くなったボタン 155 → 0。入れ替わりでの一覧のずれ 335px → 11px (`min-h` を 26rem → 25rem に縮めたので、今は約 5px の見込み。再測定はしていない)。
 - 残り: 送信画面の高さは会社の数で変わるので、会社が多いと入れ替わりでずれる (数が決まらない高さは固定できない)。
+
+## 2026-12-18 追加添付と Description の追記 - 条件「ダミーファイルで Attach files → Send this mail → 再送で残るか」
+
+- 読み方: 画面の 4 手順 (発行・Attach files・Send this mail・一覧からの再送) は Dataverse と Graph に書く操作なので評価では押さない。その手前の「受け付けるか・いくらまで入るか・PDF に出るか」を、ダミーのファイルと請求書で機械的に確かめる。採点役は使わない (受け入れ条件がすべて機械で決まるため)。
+- 課題 1 (新規): `attachments-and-notes` (kind `upload`、`inputs` の中で `screenAttachment`・`validateIssueRequest`・`buildInvoicePdf` を直接通す)。受け入れ条件 6 つ (`task.md`)。
+- 結果: 失敗 0。検査が働くことは、`MAX_NOTE_LINES` を 8 → 20 に一時的に変えて確かめた (「12 note lines printed 12, expected 20」で CHECK FAILED。戻して 0)。既存の課題は `CHECK FAILED` 0 のまま (後退なし)。
+- ダミーのファイル: `~/Downloads/dummy-attachments/` (注文書 PDF・納品書 PDF・Excel・メモ・3 MB 超の PDF (断られる)・.exe (断られる))。
+- 手で確かめること (私は押していない): 発行 → Attach files で上のファイルを選ぶ → 「Keeping...」の後に名前の印が出る → Send this mail → 届いたメールに付いている → 保存済み一覧から同じ請求書のメールを開き、印が残っている。
+- 記録だけ: (1) 添付の取得に失敗したときの文は、ファイル名を出すよう直した (`KeptFileError`)。(2) 1 社に請求書が複数あるとき、ファイルは最初の請求書に付く (仕様)。(3) Dataverse の権限 (Editor の Delete など) が足りないと保存は 403。
+- ゲート: 1 `tsc`・`build` 通過 / 2 後退なし / 3 (新しい課題なので直した失敗は無し) / 4 全条件合格 / 5 生成は数秒、採点役なし。

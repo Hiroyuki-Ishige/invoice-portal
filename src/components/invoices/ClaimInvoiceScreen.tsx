@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import useSWR, { mutate } from "swr";
@@ -10,6 +10,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
 import { InvoiceTabs } from "@/components/invoices/InvoiceTabs";
 import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
+import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
+import { StepGuide } from "@/components/invoices/StepGuide";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -76,6 +78,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
   const [reading, setReading] = useState(false);
   const [dateText, setDateText] = useState("");
   const [titles, setTitles] = useState<Record<number, DocumentTitle>>({});
+  const descNotes = useDescriptionNotes();
   const [building, setBuilding] = useState(false);
   /** Set once something has been issued from the file on screen; a new file starts over. The Issue button stays off until then (a second press would take new numbers for the same documents). */
   const [issuedDone, setIssuedDone] = useState(false);
@@ -108,6 +111,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setClaim(null);
     setIssueFailures([]);
     clearBuilt();
+    descNotes.reset();
   }
 
   async function onFile(file: File) {
@@ -115,6 +119,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setIssuedDone(false);
     setClaim(null);
     clearBuilt();
+    descNotes.reset();
     setFileName(file.name);
     setReading(true);
     try {
@@ -157,6 +162,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
           monthLabel: formatMonthLabel(claim.claimMonth),
           customer,
           description: line.description,
+          descriptionNote: descNotes.noteOf(String(index)),
           amount: documentAmount(line.amount),
           statement: line.statement,
         })
@@ -173,6 +179,11 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setIssueFailures([]);
     clearBuilt();
     try {
+      const tooLong = await noteTooLong(creatable.map(({ line, index }) => ({ label: line.claimTo, note: descNotes.noteOf(String(index)) })));
+      if (tooLong) {
+        setError(tooLong);
+        return;
+      }
       const response = await fetch("/api/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -183,6 +194,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
             claimTo: line.claimTo,
             title: titleOf({ line, index, customer }),
             description: line.description,
+            descriptionNote: descNotes.noteOf(String(index)),
             amount: documentAmount(line.amount),
             ...(line.statement ? { statement: line.statement } : {}),
           })),
@@ -238,6 +250,8 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
             <p className="text-sm md:text-base text-[#B0B5B5] mt-1">{subtitle}</p>
           </div>
 
+          <StepGuide current={claim ? (issuedDone ? 3 : 2) : 1} />
+
           <GlassCard className="p-4 md:p-6 space-y-3">
             <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">1. Upload the Excel file</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -259,7 +273,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
           {claim && (
             <>
               <GlassCard className="p-4 md:p-6 space-y-4">
-                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review</h2>
+                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review and issue</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                   <label className="flex flex-col gap-1 text-sm text-slate-600 dark:text-slate-300">
                     Invoice date (Claim month: {formatMonthLabel(claim.claimMonth)})
@@ -294,12 +308,14 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                           <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
                           <th className="py-2 pr-3 font-semibold">Title</th>
                           <th className="py-2 pr-3 font-semibold">Number</th>
-                          <th className="py-2 font-semibold">PDF</th>
+                          <th className="py-2 pr-3 font-semibold">PDF</th>
+                          <th className="py-2 font-semibold">Description</th>
                         </tr>
                       </thead>
                       <tbody>
                         {rows.map(({ line, index, customer }) => (
-                          <tr key={index} className="border-b border-slate-100 dark:border-slate-800 align-middle">
+                          <Fragment key={index}>
+                          <tr className="border-b border-slate-100 dark:border-slate-800 align-middle">
                             <td className="py-2 pr-3 text-slate-700 dark:text-slate-200" title={line.description}>
                               {line.label}
                               {(line.statement || line.amount < 0) && (
@@ -380,7 +396,12 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                                 </a>
                               )}
                             </td>
+                            <td className="py-2">
+                              {customer && <DescriptionNoteButton notes={descNotes} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />}
+                            </td>
                           </tr>
+                          <DescriptionNoteRow notes={descNotes} rowKey={String(index)} label={line.claimTo} colSpan={8} disabled={issuedDone} />
+                          </Fragment>
                         ))}
                       </tbody>
                       <tfoot>
@@ -391,7 +412,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                           <td className="pt-3 text-right font-semibold tabular-nums text-[#2D2A28] dark:text-white">
                             {yenSigned(sum)}
                           </td>
-                          <td colSpan={3} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
+                          <td colSpan={4} className="pt-3 pl-3 text-xs text-slate-500 dark:text-slate-400">
                             {claim.checkNote}
                           </td>
                         </tr>
@@ -423,6 +444,11 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                 {issueFailures.length > 0 && (
                   <p role="alert" className="w-full text-sm text-red-600 dark:text-red-400">
                     Some could not be saved: {issueFailures.join("; ")}. Check the list below before issuing them again.
+                  </p>
+                )}
+                {canBuild && !building && (
+                  <p className="w-full text-xs text-slate-500 dark:text-slate-400">
+                    Issuing only saves the invoices and takes their numbers. <strong className="font-semibold">No mail is sent</strong> - you choose what to send in step 3.
                   </p>
                 )}
                 {!canBuild && !building && (

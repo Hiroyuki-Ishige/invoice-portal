@@ -8,6 +8,7 @@
  * (rule 5). No Dataverse client import: screens read the types from here.
  */
 
+import { MAX_NOTE_LINES, noteLines } from "./description-note";
 import { STATEMENT_LIMITS, parseStoredStatement, validateStatement, type Statement } from "./statement-record";
 
 export const INVOICE_ENTITY_SET = "hi_invoices";
@@ -20,6 +21,36 @@ export const SEQUENCE_LOGICAL_NAME = "hi_invoicesequence";
 /** The lookup from a line to its invoice: field name, and the relationship that creates it. */
 export const LINE_INVOICE_LOOKUP = "hi_invoice";
 export const LINE_INVOICE_RELATIONSHIP = "hi_invoice_invoiceline";
+
+/** Extra files kept with an issued invoice (a purchase order, a spreadsheet) so they can go with its notice mail any time. Added 2026-12-18 - Create. */
+export const ATTACHMENT_ENTITY_SET = "hi_invoiceattachments";
+export const ATTACHMENT_LOGICAL_NAME = "hi_invoiceattachment";
+export const ATTACHMENT_INVOICE_LOOKUP = "hi_invoice";
+export const ATTACHMENT_INVOICE_RELATIONSHIP = "hi_invoice_invoiceattachment";
+export const ATTACHMENT_FIELDS = {
+  id: "hi_invoiceattachmentid",
+  /** The primary name: the file's name as the person knew it. */
+  name: "hi_name",
+  /** Bytes. */
+  size: "hi_size",
+  file: "hi_file",
+} as const;
+export const ATTACHMENT_NAME_LIMIT = 200;
+
+/** One stored extra file, as the screens list it. */
+export interface SavedAttachment {
+  id: string;
+  name: string;
+  size: number;
+}
+
+export function mapDataverseToAttachment(record: Record<string, unknown>): SavedAttachment {
+  return {
+    id: String(record[ATTACHMENT_FIELDS.id] ?? ""),
+    name: typeof record[ATTACHMENT_FIELDS.name] === "string" ? (record[ATTACHMENT_FIELDS.name] as string) : "",
+    size: typeof record[ATTACHMENT_FIELDS.size] === "number" ? (record[ATTACHMENT_FIELDS.size] as number) : 0,
+  };
+}
 
 export const INVOICE_FIELDS = {
   id: "hi_invoiceid",
@@ -52,6 +83,10 @@ export const INVOICE_FIELDS = {
   /** The uploaded PDF and its breakdown (File columns, uploaded invoices only). Added 2026-12-14 - Top up. */
   file: "hi_file",
   detailFile: "hi_detailfile",
+  /** Lines 2 and on of the Description cell of an uploaded invoice (a note). Added 2026-12-18 - Top up. */
+  descriptionNote: "hi_descriptionnote",
+  /** When the completion notice mail went out (DateTime); empty = Pending. Added 2026-12-18 - Top up. */
+  noticeSentOn: "hi_noticesenton",
 } as const;
 
 export const INVOICE_LIMITS = {
@@ -65,6 +100,7 @@ export const INVOICE_LIMITS = {
   paymentTerms: 100,
   cancelReason: 1000,
   description: 200,
+  descriptionNote: 1000,
   statement: STATEMENT_LIMITS.json,
 } as const;
 
@@ -191,6 +227,10 @@ export interface SavedInvoice {
    * The PDF and the detail read the line themselves (`lines[].description`), never this.
    */
   description: string;
+  /** What the Description cell says below its first line (uploaded invoices only); "" when there is none. */
+  descriptionNote: string;
+  /** When the completion notice was sent (ISO), "" while it is Pending. */
+  noticeSentOn: string;
 }
 
 export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInvoice {
@@ -226,6 +266,8 @@ export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInv
     hasFile: Boolean(record[INVOICE_FIELDS.file] || record[`${INVOICE_FIELDS.file}_name`]),
     hasDetail: Boolean(record[INVOICE_FIELDS.detailFile] || record[`${INVOICE_FIELDS.detailFile}_name`]),
     description: "",
+    descriptionNote: text(INVOICE_FIELDS.descriptionNote),
+    noticeSentOn: text(INVOICE_FIELDS.noticeSentOn),
   };
 }
 
@@ -236,6 +278,8 @@ export interface IssueRequestItem {
   title: InvoiceTitle;
   /** What the invoice prints in its Description column. */
   description: string;
+  /** Extra lines typed on the review screen, printed under the description; "" for none. */
+  descriptionNote: string;
   /** Whole yen, greater than zero - a CREDIT NOTE's too, printed as it is (`documentAmount`). */
   amount: number;
   /**
@@ -286,6 +330,10 @@ export function validateIssueRequest(body: unknown): IssueValidation {
     if (!description || description.length > INVOICE_LIMITS.description) {
       return { ok: false, error: `The description for ${claimTo} is not valid.` };
     }
+    const descriptionNote = typeof r.descriptionNote === "string" ? noteLines(r.descriptionNote).join("\n") : "";
+    if (descriptionNote.length > INVOICE_LIMITS.descriptionNote || noteLines(descriptionNote).length > MAX_NOTE_LINES) {
+      return { ok: false, error: `The description note for ${claimTo} is too long (${MAX_NOTE_LINES} lines at most).` };
+    }
     // One company may be charged for several things in a month (patent and its new-business part).
     const key = `${claimTo.toLowerCase()}\u0000${description.toLowerCase()}`;
     if (seen.has(key)) return { ok: false, error: `${claimTo} appears twice with the same description.` };
@@ -303,7 +351,7 @@ export function validateIssueRequest(body: unknown): IssueValidation {
       if (!checked.ok) return { ok: false, error: `${claimTo}: ${checked.error}` };
       statement = checked.value;
     }
-    items.push({ claimTo, title, description, amount, ...(statement ? { statement } : {}) });
+    items.push({ claimTo, title, description, descriptionNote, amount, ...(statement ? { statement } : {}) });
   }
   return { ok: true, value: { invoiceDate, monthLabel, items } };
 }

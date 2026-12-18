@@ -72,6 +72,7 @@ export async function runUpload(
         title: read.title,
         customerCode: customerCodeFor(read),
         description: read.description,
+        descriptionNote: read.descriptionNote,
         monthLabel: read.monthLabel,
         amount: read.amount,
       };

@@ -64,6 +64,8 @@ export interface ReadInvoice {
   customerName: string;
   tradingPartnerId: string;
   description: string;
+  /** The Description cell below its first line, one per line; "" when there is none or it is unclear. */
+  descriptionNote: string;
   monthLabel: string;
   /** Whole yen without a sign; 0 when not read. */
   amount: number;
@@ -81,6 +83,18 @@ const YEN = String.raw`-?\s?[¥￥\\]\s?-?[\d,]+`;
 const ROW = new RegExp(String.raw`^(.*\S)\s+([A-Z][a-z]{2}-\d{2})\s+(${YEN})$`);
 /** `Total  ¥1`, `Total (JPY)  ¥1`, `Total: ¥1`, `Grand Total  ¥1` - not `Subtotal`. */
 const TOTAL = new RegExp(String.raw`^(?:Grand\s+)?Total\b[^\d¥￥\\-]*(${YEN})$`, "i");
+
+/**
+ * What stands under the first line of the Description cell: the lines between the one row and the Total.
+ * With no Total line, or with several rows (which text belongs to which is not ours to guess), nothing - never a guess.
+ */
+function noteFromLines(lines: string[], rowCount: number): string {
+  const at = lines.findIndex((l) => ROW.test(l));
+  const end = lines.findIndex((l, i) => i > at && TOTAL.test(l));
+  if (rowCount !== 1 || at < 0 || end < 0) return "";
+  const note = lines.slice(at + 1, end).map((l) => l.trim()).filter(Boolean).join("\n");
+  return note.length <= INVOICE_LIMITS.descriptionNote ? note : "";
+}
 
 /** Read an invoice off the first page's lines (`readPdfLines()`). */
 export function invoiceFromPdfLines(lines: string[]): ReadInvoice {
@@ -109,6 +123,7 @@ export function invoiceFromPdfLines(lines: string[]): ReadInvoice {
     customerName: to.ok ? to.value.customer.name : "",
     tradingPartnerId: to.ok ? to.value.customer.tradingPartnerId : "",
     description: row?.[1] ?? "",
+    descriptionNote: noteFromLines(lines, rows.length),
     monthLabel: row?.[2] ?? "",
     amount: Number(amountText.replace(/[^\d]/g, "")) || 0,
   };
@@ -121,6 +136,8 @@ export interface UploadRequest {
   title: InvoiceTitle;
   customerCode: string;
   description: string;
+  /** Optional: see `ReadInvoice.descriptionNote`. */
+  descriptionNote: string;
   monthLabel: string;
   amount: number;
 }
@@ -142,11 +159,13 @@ export function validateUpload(body: unknown): { ok: true; value: UploadRequest 
   if (!customerCode) return { ok: false, error: "Choose a customer." };
   const description = str(b.description);
   if (!description || description.length > INVOICE_LIMITS.description) return { ok: false, error: "The description is not valid." };
+  const descriptionNote = typeof b.descriptionNote === "string" ? b.descriptionNote.replace(/\r\n?/g, "\n").trim() : "";
+  if (descriptionNote.length > INVOICE_LIMITS.descriptionNote) return { ok: false, error: "The description note is too long." };
   const monthLabel = str(b.monthLabel);
   if (!monthLabel || monthLabel.length > INVOICE_LIMITS.monthLabel) return { ok: false, error: "The month is not valid." };
   const amount = b.amount;
   if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0 || amount > 9_999_999_999) {
     return { ok: false, error: "The amount must be a whole number of yen above zero." };
   }
-  return { ok: true, value: { number, invoiceDate, title: b.title as InvoiceTitle, customerCode, description, monthLabel, amount } };
+  return { ok: true, value: { number, invoiceDate, title: b.title as InvoiceTitle, customerCode, description, descriptionNote, monthLabel, amount } };
 }

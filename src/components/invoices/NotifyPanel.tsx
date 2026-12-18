@@ -1,18 +1,27 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { mutate } from "swr";
 import Link from "next/link";
-import { Check, Eye, Loader2, Mail, X } from "lucide-react";
+import { Check, Eye, Loader2, Mail, Paperclip, X } from "lucide-react";
 import { UserSearchSelect, type Office365User } from "@/components/ui/UserSearchSelect";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { PRIMARY_ACTION_FILL } from "@/components/ui/Button";
 import { useAuth } from "@/components/providers/AuthProvider";
 import type { Customer } from "@/lib/invoice/customer-record";
-import type { SavedInvoice } from "@/lib/invoice/invoice-record";
+import type { SavedAttachment, SavedInvoice } from "@/lib/invoice/invoice-record";
 import { APP_SUBJECT_PREFIX, sendInvoiceNotice } from "@/lib/notify/send-mail";
 import { buildInvoiceNotice, type InvoiceNoticeInput } from "@/lib/notify/invoice-notice";
 import { MailPreviewModal, type MailPreviewProps } from "@/components/ui/MailPreviewModal";
-import { MAX_ATTACHMENT_BYTES, type GraphFileAttachment } from "@/lib/notify/attachments";
+import { CANCELLED_INVOICES_KEY, ISSUED_INVOICES_KEY } from "@/components/invoices/shared";
+import {
+  ATTACHMENT_ACCEPT_ATTR,
+  MAX_ATTACHMENT_BYTES,
+  attachmentTypeOf,
+  formatBytes,
+  screenAttachment,
+  type GraphFileAttachment,
+} from "@/lib/notify/attachments";
 
 /** One invoice just issued, with what the mail needs of it. */
 export interface NotifyItem {
@@ -29,6 +38,9 @@ export interface NotifyItem {
 }
 
 type Status = { state: "idle" } | { state: "sending" } | { state: "sent"; note?: string } | { state: "failed"; message: string };
+
+/** A file kept with an invoice that could not be fetched for the mail: its message names the file and is safe to show. */
+class KeptFileError extends Error {}
 
 /** The address of a directory person - the same order the rest of the app reads it in. */
 const addressOf = (user: Office365User): string => (user.mail || user.email || user.userPrincipalName || "").trim();
@@ -59,7 +71,7 @@ async function toBase64(blob: Blob): Promise<string> {
 export function NotifyPanel({
   items,
   customers,
-  title = "3. Tell each site's accounting",
+  title = "3. Send the notices to each site's accounting",
   onClose,
   onBusyChange,
 }: {
@@ -81,6 +93,10 @@ export function NotifyPanel({
   const [attachDetail, setAttachDetail] = useState(false);
   const hasDetails = items.some((i) => i.makeDetailPdf);
   const [status, setStatus] = useState<Record<string, Status>>({});
+  /** The extra files kept with each invoice (a purchase order, a spreadsheet), by invoice id; they go with its mail every time it is sent. */
+  const [kept, setKept] = useState<Record<string, SavedAttachment[]>>({});
+  const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const [extraProblem, setExtraProblem] = useState<Record<string, string>>({});
   /** The mail being previewed (nothing is sent), if the dialog is open. */
   const [preview, setPreview] = useState<Omit<MailPreviewProps, "onClose"> | null>(null);
   /**
@@ -200,20 +216,23 @@ export function NotifyPanel({
             : `(no recipient is set for ${row.customer?.code ?? "this company"} - no mail would be sent)`,
       cc: row.ccSel.join("; "),
       subject: `${APP_SUBJECT_PREFIX} ${subject}`,
-      attachments: attach
-        ? [...withPdf.map((item) => item.fileName ?? `${item.invoice.number}.pdf`), ...details.map((item) => `${item.invoice.number}-detail.pdf`)]
-        : [],
+      // The files kept with the invoices go whatever "Attach the PDFs" says, so the preview lists them too.
+      attachments: [
+        ...(attach ? [...withPdf.map((item) => item.fileName ?? `${item.invoice.number}.pdf`), ...details.map((item) => `${item.invoice.number}-detail.pdf`)] : []),
+        ...keptOf(row).map((file) => file.name),
+      ],
       html,
     });
   }
 
-  async function sendAll() {
+  /** Send the given companies' mails (all the ticked ones, or just one) - one run at a time. */
+  async function runSend(targets: Row[]) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     onBusyChange?.(true);
     try {
-      await sendRows();
+      await sendRows(targets);
     } finally {
       running.current = false;
       setBusy(false);
@@ -221,10 +240,85 @@ export function NotifyPanel({
     }
   }
 
-  async function sendRows() {
+  const sendAll = () => runSend(sendable);
+
+  async function loadKept(invoiceId: string) {
+    try {
+      const response = await fetch(`/api/invoices/${invoiceId}/attachments`);
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) setKept((all) => ({ ...all, [invoiceId]: (data.attachments ?? []) as SavedAttachment[] }));
+    } catch {
+      // The list stays as it was; sending without them is refused below if one is still unknown.
+    }
+  }
+  // What is already kept, for the invoices of this panel. The key of the panel changes with its invoices.
+  useEffect(() => {
+    void Promise.all(items.map((i) => loadKept(i.invoice.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The kept files of a company's invoices, in the order of its numbers. */
+  const keptOf = (row: { list: NotifyItem[] }) => row.list.flatMap((i) => (kept[i.invoice.id] ?? []).map((file) => ({ ...file, invoiceId: i.invoice.id, number: i.invoice.number })));
+
+  async function addExtras(row: { key: string; list: NotifyItem[] }, files: FileList | null) {
+    if (!files || files.length === 0) return;
+    // One company's mail covers all its invoices, so the files are kept with the first one.
+    const target = row.list[0].invoice.id;
+    const have = keptOf(row).map((f) => ({ name: f.name, size: f.size }));
+    const problems: string[] = [];
+    setUploading((all) => ({ ...all, [row.key]: true }));
+    for (const file of Array.from(files)) {
+      const screened = screenAttachment(file, have);
+      if ("problem" in screened) {
+        problems.push(screened.problem);
+        continue;
+      }
+      const form = new FormData();
+      form.set("file", file);
+      try {
+        const response = await fetch(`/api/invoices/${target}/attachments`, { method: "POST", body: form });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) problems.push(data.error || `${file.name} could not be kept.`);
+        else have.push({ name: file.name, size: file.size });
+      } catch {
+        problems.push(`${file.name} could not be kept.`);
+      }
+    }
+    await loadKept(target);
+    setUploading((all) => ({ ...all, [row.key]: false }));
+    setExtraProblem((all) => ({ ...all, [row.key]: problems.join(" ") }));
+  }
+  async function removeExtra(row: { key: string }, invoiceId: string, attachmentId: string) {
+    setExtraProblem((all) => ({ ...all, [row.key]: "" }));
+    try {
+      const response = await fetch(`/api/invoices/${invoiceId}/attachments/${attachmentId}`, { method: "DELETE" });
+      if (!response.ok) setExtraProblem((all) => ({ ...all, [row.key]: "The file could not be removed." }));
+    } catch {
+      setExtraProblem((all) => ({ ...all, [row.key]: "The file could not be removed." }));
+    }
+    await loadKept(invoiceId);
+  }
+
+  /** Keep the fact that these invoices' notice went out, so the saved list says Sent. Best effort: the mail is already gone. */
+  async function markNotified(ids: string[]): Promise<boolean> {
+    try {
+      const response = await fetch("/api/invoices/notified", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, sent: true }),
+      });
+      if (!response.ok) return false;
+      await Promise.all([mutate(ISSUED_INVOICES_KEY), mutate(CANCELLED_INVOICES_KEY)]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function sendRows(targets: Row[]) {
     // Opens a Microsoft sign-in window when the token cannot be had silently - this runs from the Send click.
     const token = await getGraphMailAccessToken();
-    for (const row of sendable) {
+    for (const row of targets) {
       setStatus((s) => ({ ...s, [row.key]: { state: "sending" } }));
       try {
         const pdfs: GraphFileAttachment[] = [];
@@ -245,16 +339,33 @@ export function NotifyPanel({
             }
           }
         }
+        // The files kept with these invoices go too, every time. Unknown (not read yet) is not "none": a mail must not leave without them.
+        if (row.list.some((i) => kept[i.invoice.id] === undefined)) {
+          setStatus((s) => ({ ...s, [row.key]: { state: "failed", message: "The files kept with these invoices could not be read yet. Wait a moment and try again." } }));
+          continue;
+        }
+        const extra = keptOf(row);
+        bytes += extra.reduce((total, f) => total + f.size, 0);
         // One message carries a few MB at most; say so here rather than let Graph refuse the whole mail.
         if (bytes > MAX_ATTACHMENT_BYTES) {
           setStatus((s) => ({
             ...s,
             [row.key]: {
               state: "failed",
-              message: `The attachments are ${(bytes / 1024 / 1024).toFixed(1)} MB, more than one mail can carry. Untick "Also attach the detail PDFs" or send this company's files from Outlook.`,
+              message: `The attachments are ${(bytes / 1024 / 1024).toFixed(1)} MB, more than one mail can carry. Untick "Also attach the detail PDFs", remove an extra file, or send this company's files from Outlook.`,
             },
           }));
           continue;
+        }
+        for (const file of extra) {
+          const response = await fetch(`/api/invoices/${file.invoiceId}/attachments/${file.id}`);
+          if (!response.ok) throw new KeptFileError(`${file.name} could not be read. Nothing was sent to this company.`);
+          pdfs.push({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: file.name,
+            contentType: attachmentTypeOf(file.name) ?? "application/octet-stream",
+            contentBytes: await toBase64(await response.blob()),
+          });
         }
         const outcome = await sendInvoiceNotice(
           noticeFor(row.list),
@@ -263,12 +374,16 @@ export function NotifyPanel({
           pdfs,
           token
         );
+        const recorded = outcome.sent > 0 ? await markNotified(row.list.map((i) => i.invoice.id)) : true;
+        const note = [outcome.problem, recorded ? "" : "The list could not be marked Sent."].filter(Boolean).join(" ") || undefined;
         setStatus((s) => ({
           ...s,
-          [row.key]: outcome.sent > 0 ? { state: "sent", note: outcome.problem } : { state: "failed", message: outcome.problem ?? "It could not be sent." },
+          [row.key]: outcome.sent > 0 ? { state: "sent", note } : { state: "failed", message: outcome.problem ?? "It could not be sent." },
         }));
-      } catch {
-        setStatus((s) => ({ ...s, [row.key]: { state: "failed", message: "It could not be sent." } }));
+      } catch (error) {
+        // A kept file that could not be read says which one; anything else stays generic (it may carry details).
+        const message = error instanceof KeptFileError ? error.message : "It could not be sent.";
+        setStatus((s) => ({ ...s, [row.key]: { state: "failed", message } }));
       }
     }
   }
@@ -324,14 +439,27 @@ export function NotifyPanel({
                   {row.list[0].invoice.customerName}{" "}
                   <span className="font-normal text-slate-500 dark:text-slate-400">({row.list.map((i) => i.invoice.number).join(", ")})</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => previewRow(row)}
-                  className="inline-flex items-center gap-1 text-[#0057BC] dark:text-[#00A3DE] hover:underline"
-                >
-                  <Eye className="w-4 h-4" aria-hidden="true" />
-                  Preview mail
-                </button>
+                <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <button
+                    type="button"
+                    onClick={() => previewRow(row)}
+                    className="inline-flex items-center gap-1 text-[#0057BC] dark:text-[#00A3DE] hover:underline"
+                  >
+                    <Eye className="w-4 h-4" aria-hidden="true" />
+                    Preview mail
+                  </button>
+                  {row.to.length > 0 && st.state !== "sent" && (
+                    <button
+                      type="button"
+                      onClick={() => runSend([row])}
+                      disabled={sending || row.toSel.length === 0}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#0057BC]/50 dark:border-[#00A3DE]/50 px-2.5 py-1 font-semibold text-[#0057BC] dark:text-[#00A3DE] hover:bg-[#0057BC]/10 dark:hover:bg-[#00A3DE]/15 transition-colors duration-300 ease-in-out disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Mail className="w-4 h-4" aria-hidden="true" />
+                      Send this mail
+                    </button>
+                  )}
+                </span>
                 {st.state === "sending" && (
                   <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
                     <Loader2 className="w-4 h-4 animate-spin" /> Sending...
@@ -431,6 +559,49 @@ export function NotifyPanel({
                       compact
                     />
                   </div>
+                </div>
+              )}
+              {st.state !== "sent" && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* The input stays in the label (sr-only) so the keyboard can still reach it. */}
+                    <label className={`inline-flex items-center gap-1.5 rounded-lg border border-[#0057BC]/50 dark:border-[#00A3DE]/50 px-2.5 py-1 text-xs font-semibold text-[#0057BC] dark:text-[#00A3DE] transition-colors duration-300 ease-in-out focus-within:ring-2 focus-within:ring-[#0057BC]/40 ${sending || uploading[row.key] ? "opacity-40" : "cursor-pointer hover:bg-[#0057BC]/10 dark:hover:bg-[#00A3DE]/15"}`}>
+                      {uploading[row.key] ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {uploading[row.key] ? "Keeping..." : "Attach files"}
+                      <input
+                        type="file"
+                        multiple
+                        accept={ATTACHMENT_ACCEPT_ATTR}
+                        disabled={sending || uploading[row.key]}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const input = e.currentTarget;
+                          void addExtras(row, input.files).finally(() => {
+                            input.value = "";
+                          });
+                        }}
+                      />
+                    </label>
+                    {keptOf(row).map((file) => (
+                      <span key={file.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 pl-2.5 pr-1 py-0.5 text-xs text-slate-700 dark:text-slate-200">
+                        {file.name} <span className="text-slate-500 dark:text-slate-400">({formatBytes(file.size)}{row.list.length > 1 ? `, ${file.number}` : ""})</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${file.name}`}
+                          disabled={sending || uploading[row.key]}
+                          onClick={() => removeExtra(row, file.invoiceId, file.id)}
+                          className="rounded-full p-0.5 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  {extraProblem[row.key] && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                      {extraProblem[row.key]}
+                    </p>
+                  )}
                 </div>
               )}
               {st.state === "sent" && st.note && <p className="text-slate-500 dark:text-slate-400">{st.note}</p>}
