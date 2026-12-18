@@ -12,6 +12,7 @@ import { InvoiceTabs } from "@/components/invoices/InvoiceTabs";
 import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
 import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
 import { StepGuide } from "@/components/invoices/StepGuide";
+import { StagedFilesButton, StagedFilesRow, keepStagedFiles, useStagedFiles } from "@/components/invoices/StagedFiles";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -65,6 +66,7 @@ export default function Page() {
   const [dateText, setDateText] = useState("");
   const [titles, setTitles] = useState<Record<string, DocumentTitle>>({});
   const descNotes = useDescriptionNotes();
+  const staged = useStagedFiles();
   const [building, setBuilding] = useState(false);
   /** Set once something has been issued from the file on screen; a new file starts over. The Issue button stays off until then (a second press would take new numbers for the same documents). */
   const [issuedDone, setIssuedDone] = useState(false);
@@ -99,6 +101,7 @@ export default function Page() {
     setIssueFailures([]);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
   }
 
   async function onFile(file: File) {
@@ -108,6 +111,7 @@ export default function Page() {
     setRd(null);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
     setFileName(file.name);
     setReading(true);
     try {
@@ -236,6 +240,12 @@ export default function Page() {
         next[row.key] = { url: URL.createObjectURL(blob), fileName: `${invoice.number}.pdf` };
       }
       setBuilt(next);
+      // Files picked on the rows are saved with their invoices before step 3 opens, so it lists them as kept.
+      const keepProblem = await keepStagedFiles(
+        staged,
+        issued.flatMap((invoice, i) => (rowOf(i) ? [{ rowKey: rowOf(i)!.key, invoiceId: invoice.id, number: invoice.number }] : []))
+      );
+      if (keepProblem) setError(keepProblem);
       const nextNotify: NotifyItem[] = issued.map((invoice, i) => {
         const row = rowOf(i);
         const file = row ? next[row.key] : undefined;
@@ -461,10 +471,16 @@ export default function Page() {
                             )}
                           </td>
                           <td className="py-2">
-                            {customer && <DescriptionNoteButton notes={descNotes} rowKey={row.key} label={row.claimTo} disabled={issuedDone} />}
+                            {customer && (
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                <StagedFilesButton staged={staged} rowKey={row.key} label={row.claimTo} disabled={issuedDone} />
+                                <DescriptionNoteButton notes={descNotes} rowKey={row.key} label={row.claimTo} disabled={issuedDone} />
+                              </div>
+                            )}
                           </td>
                         </tr>
                         <DescriptionNoteRow notes={descNotes} rowKey={row.key} label={row.claimTo} colSpan={7} disabled={issuedDone} />
+                        <StagedFilesRow staged={staged} rowKey={row.key} colSpan={7} disabled={issuedDone} />
                         </Fragment>
                         );
                         })}

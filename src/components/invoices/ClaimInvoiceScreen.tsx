@@ -12,6 +12,7 @@ import { InvoiceTabs } from "@/components/invoices/InvoiceTabs";
 import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
 import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
 import { StepGuide } from "@/components/invoices/StepGuide";
+import { StagedFilesButton, StagedFilesRow, keepStagedFiles, useStagedFiles } from "@/components/invoices/StagedFiles";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -79,6 +80,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
   const [dateText, setDateText] = useState("");
   const [titles, setTitles] = useState<Record<number, DocumentTitle>>({});
   const descNotes = useDescriptionNotes();
+  const staged = useStagedFiles();
   const [building, setBuilding] = useState(false);
   /** Set once something has been issued from the file on screen; a new file starts over. The Issue button stays off until then (a second press would take new numbers for the same documents). */
   const [issuedDone, setIssuedDone] = useState(false);
@@ -112,6 +114,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setIssueFailures([]);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
   }
 
   async function onFile(file: File) {
@@ -120,6 +123,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setClaim(null);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
     setFileName(file.name);
     setReading(true);
     try {
@@ -228,6 +232,12 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
       }
       setBuilt(nextBuilt);
       setNumbers(nextNumbers);
+      // Files picked on the rows are saved with their invoices before step 3 opens, so it lists them as kept.
+      const keepProblem = await keepStagedFiles(
+        staged,
+        issued.flatMap((invoice, n) => (creatable[itemIndexes[n]] ? [{ rowKey: String(creatable[itemIndexes[n]].index), invoiceId: invoice.id, number: invoice.number }] : []))
+      );
+      if (keepProblem) setError(keepProblem);
       flushSync(() => setNotifyItems(nextNotify));
       if (nextNotify.length > 0) notifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       await mutate(ISSUED_INVOICES_KEY);
@@ -397,10 +407,16 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                               )}
                             </td>
                             <td className="py-2">
-                              {customer && <DescriptionNoteButton notes={descNotes} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />}
+                              {customer && (
+                                <div className="flex flex-wrap justify-end gap-1.5">
+                                  <StagedFilesButton staged={staged} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />
+                                  <DescriptionNoteButton notes={descNotes} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />
+                                </div>
+                              )}
                             </td>
                           </tr>
                           <DescriptionNoteRow notes={descNotes} rowKey={String(index)} label={line.claimTo} colSpan={8} disabled={issuedDone} />
+                          <StagedFilesRow staged={staged} rowKey={String(index)} colSpan={8} disabled={issuedDone} />
                           </Fragment>
                         ))}
                       </tbody>
