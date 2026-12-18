@@ -36,7 +36,7 @@ A/C 表の合計は見出し行にある。フィルタで隠れた行は省き�
 取引先の既定の表題は種類 `ga` (未設定は INVOICE。見本では HLAO・HOMS が DEBIT NOTE なので Admin > Customers で設定する)。
 **段階 2 (2026-11-18、テーブルは `Invoice-Portal` ソリューションに作成済み)**: 発行すると `hi_invoice` / `hi_invoiceline` に保存し、
 連番は `hi_invoicesequence` から自動採番 (`lib/invoice/sequence.ts`、`If-Match` で重複なし、年度内 999 まで)。
-保存済み一覧・PDF 再生成・取消 (`/invoices`)。作成・取消とも Admin / F&A Admin (`mayCancelInvoices`)。
+保存済み一覧・PDF 再生成・取消 (`/invoices`)。作成は Admin / F&A Admin (`mayCancelInvoices`)、取消はその請求書を作った本人だけ (下の 2026-12-18 の段落)。
 **ロールは Admin / F&A Admin / User の 3 つ (2026-11-23)**: `invoicepreparer` (値 5) / `invoicereceiver` (値 6) は廃止し、
 Dataverse の選択肢は残したまま `getRoleName` が User と読む。Admin > Setup の Top up が、その値の行を User に書き換え、
 F&A-Admin の選択肢名を F&A Admin に直す (`migrateRetiredRoles`)。User Management (`/admin/users`) は 1 列・2 カード
@@ -85,7 +85,7 @@ Admin / F&A Admin は一括キャンセル (1 件ずつ既存の取消 API)。Re
 **追加添付ファイル (2026-12-18)**: 完了通知メール (`NotifyPanel`、会社ごと) の **Attach files** で、請求書に残すファイル (注文書・Excel など、`hi_invoiceattachment` = 新テーブル、File 列 `hi_file`、1 件 4MB まで) を保存し、その請求書のメールに毎回付ける
 (`/api/invoices/[id]/attachments`)。種類は `attachments.ts` の一覧、メール 1 通の合計は約 2.7MB。**テーブルは Admin > Setup の Invoice tables で作り、ロールの権限は手で足す** (`docs/admin-manual.md`)。
 **Description への追記 / Sent・Not sent (2026-12-18)**: 確認の表の **Add description** で PDF の説明の 1 行目の下に最大 8 行足す (`hi_descriptionnote`、`description-note.ts`)。アップロードした PDF の 2 行目以降も同じ列に入り、一覧の Show notes で見る。メールを送ると `hi_noticesenton` に日時が入り、一覧は Sent / Not sent (絞り込みあり)、会社ごとの **Send this mail** あり。
-**キャンセルは作成者だけ (2026-12-18、利用者の決定)**: 発行済みの請求書は、それを作った本人 (`createdby` = ログインの systemuser) だけがキャンセルできる (`/api/invoices/[id]/cancel` が 403、一覧は `mine` で取消の操作を出さず、一括キャンセルは自分の分だけ)。Admin / F&A Admin でも他人の分はできない。
+**キャンセルは作成者だけ (2026-12-18、利用者の決定)**: 発行済みの請求書は、それを作った本人 (`createdby` = ログインの systemuser) だけがキャンセルできる (`/api/invoices/[id]/cancel` が 403、一覧は `mine` で取消の操作を出さず、一括キャンセルは自分の分だけ)。Admin / F&A Admin でも他人の分はできない。予約番号を別の人が登録した請求書は、予約した人が作成者 (登録した人ではない)。
 **未実装**: アプリが生成した請求書の PDF ファイル自体の保存 (データから毎回作る)、Excel / Word のアップロード。
 
 ## Tech Stack

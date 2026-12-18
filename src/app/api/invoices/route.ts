@@ -32,6 +32,7 @@ import {
   LINE_LOGICAL_NAME,
   STATUS_VALUES,
   TITLE_VALUES,
+  isCreator,
   mapDataverseToInvoice,
   validateIssueRequest,
   type IssueRequestItem,
@@ -93,12 +94,12 @@ export async function GET(request: NextRequest) {
       orderby: `${INVOICE_FIELDS.fiscalYear} desc,${INVOICE_FIELDS.sequence} desc`,
       top: LIST_LIMIT + 1,
     });
-    const me = check.user.userId.toLowerCase();
+    const me = check.user.userId;
     const invoices = records
       .slice(0, LIST_LIMIT)
       .map(mapDataverseToInvoice)
       .filter((i) => scopeAllows(scope, i.customerCode))
-      .map((i) => ({ ...i, mine: i.createdById !== "" && i.createdById === me }));
+      .map(({ createdById, ...rest }) => ({ ...rest, mine: isCreator(createdById, me) })); // the id itself stays on the server
 
     // The description is on the line, one per invoice: read them in one go rather than one request per row.
     // Only lines made since the oldest listed invoice (a line is made with, or after, its header), so the
