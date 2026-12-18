@@ -209,6 +209,10 @@ export interface SavedInvoice {
   paymentTerms: string;
   cancelReason: string;
   createdBy: string;
+  /** Who created it (the systemuser id) - only that person may cancel it. */
+  createdById: string;
+  /** Set by the list route: the caller is the one who created it, so the Cancel controls are theirs. */
+  mine?: boolean;
   createdOn: string;
   /**
    * When the record last changed. Only a cancellation changes an issued invoice (nothing else writes
@@ -258,6 +262,7 @@ export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInv
     paymentTerms: text(INVOICE_FIELDS.paymentTerms),
     cancelReason: text(INVOICE_FIELDS.cancelReason),
     createdBy: text("_createdby_value@OData.Community.Display.V1.FormattedValue"),
+    createdById: text("_createdby_value").toLowerCase(),
     createdOn: text("createdon"),
     modifiedOn: text("modifiedon"),
     // The total is saved as printed (a CREDIT NOTE's without its sign); page 2 keeps the sheet's sign.

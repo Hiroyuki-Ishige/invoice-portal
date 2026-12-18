@@ -287,6 +287,8 @@ export function SavedInvoices({
   const pickedIssued = (data?.invoices ?? [])
     .filter((i) => selected.has(i.id) && i.status === "issued")
     .sort((a, b) => a.number.localeCompare(b.number));
+  /** Of those, the ones the caller created: only the creator may cancel an invoice. */
+  const pickedMine = pickedIssued.filter((i) => i.mine);
 
   /**
    * Cancel every ticked invoice with the one reason, **one request each** (the same endpoint, the same checks and
@@ -294,8 +296,8 @@ export function SavedInvoices({
    * failed stay ticked and are named, so the person can see what is left and try again.
    */
   async function confirmBulkCancel() {
-    if (!reason.trim() || pickedIssued.length === 0) return;
-    const targets = pickedIssued;
+    if (!reason.trim() || pickedMine.length === 0) return;
+    const targets = pickedMine;
     setMessage("");
     setBulkProgress({ done: 0, total: targets.length });
     const failed: string[] = [];
@@ -564,7 +566,7 @@ export function SavedInvoices({
                 setReason("");
                 setMessage("");
               }}
-              disabled={pickedIssued.length === 0 || sendingNotice}
+              disabled={pickedMine.length === 0 || sendingNotice}
               className="inline-flex items-center gap-1.5 text-red-600 dark:text-red-400 font-medium hover:underline disabled:opacity-40 disabled:no-underline"
             >
               <Ban className="w-4 h-4" />
@@ -771,7 +773,7 @@ export function SavedInvoices({
                       <Tip>Send completion notice</Tip>
                     </button>
                   )}
-                  {canCancel && invoice.status !== "cancelled" && (
+                  {canCancel && invoice.status !== "cancelled" && (invoice.status !== "issued" || invoice.mine) && (
                     <button
                       type="button"
                       aria-label="Cancel this invoice"
@@ -948,13 +950,18 @@ export function SavedInvoices({
             className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 animate-[popIn_0.3s_ease-in-out]"
           >
             <h3 className="text-lg font-semibold text-[#2D2A28] dark:text-white">
-              Cancel {bulkProgress?.total ?? pickedIssued.length} {(bulkProgress?.total ?? pickedIssued.length) === 1 ? "invoice" : "invoices"}?
+              Cancel {bulkProgress?.total ?? pickedMine.length} {(bulkProgress?.total ?? pickedMine.length) === 1 ? "invoice" : "invoices"}?
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Each number stays on record as Cancelled and is not used again. One reason is recorded for all of them.
             </p>
+            {pickedIssued.length > pickedMine.length && (
+              <p role="status" className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                {pickedIssued.length - pickedMine.length} of the {pickedIssued.length} ticked can only be cancelled by the person who created them, so they are left out.
+              </p>
+            )}
             <ul className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm tabular-nums text-slate-700 dark:text-slate-200 space-y-0.5">
-              {pickedIssued.map((invoice) => (
+              {pickedMine.map((invoice) => (
                 <li key={invoice.id}>
                   {invoice.number} <span className="text-slate-500 dark:text-slate-400">- {invoice.customerName}, ¥{formatAmount(invoice.total, 0)}</span>
                 </li>
@@ -987,11 +994,11 @@ export function SavedInvoices({
               <button
                 type="button"
                 onClick={confirmBulkCancel}
-                disabled={!reason.trim() || pickedIssued.length === 0 || bulkProgress !== null}
+                disabled={!reason.trim() || pickedMine.length === 0 || bulkProgress !== null}
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg bg-red-600 text-white disabled:opacity-50"
               >
                 {bulkProgress && <Loader2 className="w-4 h-4 animate-spin" />}
-                Cancel {bulkProgress?.total ?? pickedIssued.length} {(bulkProgress?.total ?? pickedIssued.length) === 1 ? "invoice" : "invoices"}
+                Cancel {bulkProgress?.total ?? pickedMine.length} {(bulkProgress?.total ?? pickedMine.length) === 1 ? "invoice" : "invoices"}
               </button>
             </div>
           </div>

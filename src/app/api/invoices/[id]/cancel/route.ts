@@ -49,12 +49,21 @@ export async function POST(request: NextRequest, { params }: Context) {
 
     const rows = await queryDataverseAll<Record<string, unknown>>(token, INVOICE_ENTITY_SET, {
       filter: `${INVOICE_FIELDS.id} eq ${id}`,
-      select: [INVOICE_FIELDS.id, INVOICE_FIELDS.status],
+      select: [INVOICE_FIELDS.id, INVOICE_FIELDS.status, "_createdby_value"],
     });
     if (rows.length === 0) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     // A reserved number is not cancelled but deleted (DELETE /api/invoices/[id]).
     if (statusFromValue(rows[0][INVOICE_FIELDS.status]) !== "issued") {
       return NextResponse.json({ error: "Only an issued invoice can be cancelled." }, { status: 409 });
+    }
+
+    // Only the person who created the invoice may cancel it (the owner's rule, 2026-12-18).
+    const creator = String(rows[0]["_createdby_value"] ?? "").toLowerCase();
+    if (!creator || creator !== who.user.userId.toLowerCase()) {
+      return NextResponse.json(
+        { error: "Only the person who created this invoice can cancel it.", code: "ROLE_PERMISSION" },
+        { status: 403 }
+      );
     }
 
     try {
