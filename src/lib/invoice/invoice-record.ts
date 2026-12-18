@@ -190,6 +190,13 @@ export function statusFromValue(value: unknown): InvoiceStatus {
 }
 
 /** What a list row and a PDF rebuild need. */
+/** The creator lookup's column in a read (the systemuser id), and the one rule for "is this person the creator" - the list's `mine` and the cancel route's check both use it. */
+export const CREATED_BY_VALUE = "_createdby_value";
+export function isCreator(createdById: unknown, userId: string): boolean {
+  const creator = typeof createdById === "string" ? createdById.toLowerCase() : "";
+  return creator !== "" && creator === userId.toLowerCase();
+}
+
 export interface SavedInvoice {
   id: string;
   number: string;
@@ -209,6 +216,10 @@ export interface SavedInvoice {
   paymentTerms: string;
   cancelReason: string;
   createdBy: string;
+  /** Who created it (the systemuser id) - only that person may cancel it. */
+  createdById: string;
+  /** Set by the list route only (elsewhere undefined, read as false): the caller created it, so the Cancel controls are theirs. */
+  mine?: boolean;
   createdOn: string;
   /**
    * When the record last changed. Only a cancellation changes an issued invoice (nothing else writes
@@ -257,7 +268,8 @@ export function mapDataverseToInvoice(record: Record<string, unknown>): SavedInv
     customerTradingPartnerId: text(INVOICE_FIELDS.customerTradingPartnerId),
     paymentTerms: text(INVOICE_FIELDS.paymentTerms),
     cancelReason: text(INVOICE_FIELDS.cancelReason),
-    createdBy: text("_createdby_value@OData.Community.Display.V1.FormattedValue"),
+    createdBy: text(`${CREATED_BY_VALUE}@OData.Community.Display.V1.FormattedValue`),
+    createdById: text(CREATED_BY_VALUE).toLowerCase(),
     createdOn: text("createdon"),
     modifiedOn: text("modifiedon"),
     // The total is saved as printed (a CREDIT NOTE's without its sign); page 2 keeps the sheet's sign.
