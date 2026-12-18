@@ -12,6 +12,8 @@ import { InvoiceTabs } from "@/components/invoices/InvoiceTabs";
 import { ExcelDropZone } from "@/components/invoices/ExcelDropZone";
 import { DescriptionNoteButton, DescriptionNoteRow, noteTooLong, useDescriptionNotes } from "@/components/invoices/DescriptionNote";
 import { StepGuide } from "@/components/invoices/StepGuide";
+import { StagedFilesButton, StagedFilesRow, keepStagedFiles, useStagedFiles } from "@/components/invoices/StagedFiles";
+import { ErrorNotice } from "@/components/ui/ErrorNotice";
 import { NotifyPanel, type NotifyItem } from "@/components/invoices/NotifyPanel";
 import { SavedInvoices } from "@/components/invoices/SavedInvoices";
 import { SheetWarnings } from "@/components/invoices/SheetWarnings";
@@ -79,6 +81,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
   const [dateText, setDateText] = useState("");
   const [titles, setTitles] = useState<Record<number, DocumentTitle>>({});
   const descNotes = useDescriptionNotes();
+  const staged = useStagedFiles();
   const [building, setBuilding] = useState(false);
   /** Set once something has been issued from the file on screen; a new file starts over. The Issue button stays off until then (a second press would take new numbers for the same documents). */
   const [issuedDone, setIssuedDone] = useState(false);
@@ -112,6 +115,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setIssueFailures([]);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
   }
 
   async function onFile(file: File) {
@@ -120,6 +124,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
     setClaim(null);
     clearBuilt();
     descNotes.reset();
+    staged.reset();
     setFileName(file.name);
     setReading(true);
     try {
@@ -228,6 +233,12 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
       }
       setBuilt(nextBuilt);
       setNumbers(nextNumbers);
+      // Files picked on the rows are saved with their invoices before step 3 opens, so it lists them as kept.
+      const keepProblem = await keepStagedFiles(
+        staged,
+        issued.flatMap((invoice, n) => (creatable[itemIndexes[n]] ? [{ rowKey: String(creatable[itemIndexes[n]].index), invoiceId: invoice.id, number: invoice.number }] : []))
+      );
+      if (keepProblem) setError(keepProblem);
       flushSync(() => setNotifyItems(nextNotify));
       if (nextNotify.length > 0) notifyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       await mutate(ISSUED_INVOICES_KEY);
@@ -259,9 +270,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
             </p>
             <ExcelDropZone id={inputId} fileName={fileName} reading={reading} onFile={onFile} />
             {error && (
-              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                {error}
-              </p>
+              <ErrorNotice>{error}</ErrorNotice>
             )}
             {customerError && (
               <p role="alert" className="text-sm text-red-600 dark:text-red-400">
@@ -273,7 +282,7 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
           {claim && (
             <>
               <GlassCard className="p-4 md:p-6 space-y-4">
-                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Review and issue</h2>
+                <h2 className="text-base font-semibold text-[#2D2A28] dark:text-white">2. Issue Invoice</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                   <label className="flex flex-col gap-1 text-sm text-slate-600 dark:text-slate-300">
                     Invoice date (Claim month: {formatMonthLabel(claim.claimMonth)})
@@ -397,10 +406,16 @@ export function ClaimInvoiceScreen({ invoiceType, heading, subtitle, uploadHelp,
                               )}
                             </td>
                             <td className="py-2">
-                              {customer && <DescriptionNoteButton notes={descNotes} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />}
+                              {customer && (
+                                <div className="flex flex-wrap justify-end gap-1.5">
+                                  <StagedFilesButton staged={staged} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />
+                                  <DescriptionNoteButton notes={descNotes} rowKey={String(index)} label={line.claimTo} disabled={issuedDone} />
+                                </div>
+                              )}
                             </td>
                           </tr>
                           <DescriptionNoteRow notes={descNotes} rowKey={String(index)} label={line.claimTo} colSpan={8} disabled={issuedDone} />
+                          <StagedFilesRow staged={staged} rowKey={String(index)} colSpan={8} disabled={issuedDone} />
                           </Fragment>
                         ))}
                       </tbody>

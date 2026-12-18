@@ -14,6 +14,29 @@
 /** A sheet that cannot be read says why, in the words the person at the keyboard needs. */
 export class SheetReadError extends Error {}
 
+/** The screen (tab) each sheet name belongs to - what a person sees at the top of the page. */
+const TAB_OF_SHEET: Array<{ sheet: string; tab: string }> = [
+  { sheet: "請求_出向者立替費用", tab: "Expenses (paid on behalf)" },
+  { sheet: "請求_研究", tab: "Patent & R&D" },
+  { sheet: "請求_特許", tab: "Patent & R&D" },
+  { sheet: "請求", tab: "Expenses (GA)" },
+];
+
+/**
+ * The sentence for "this file has no such sheet", which is nearly always the wrong file on the wrong tab (the
+ * Patent & R&D workbook dropped on Expenses, or the reverse). It names the tab the file looks made for, so the
+ * person knows where to go rather than reading a list of sheet names.
+ */
+function wrongFileMessage(wanted: string, have: string[]): string {
+  const here = TAB_OF_SHEET.find((t) => t.sheet === wanted)?.tab;
+  const fits = TAB_OF_SHEET.find((t) => t.tab !== here && have.some((name) => name === t.sheet))?.tab;
+  if (fits && here) {
+    return `This file is not for the "${here}" tab. It looks like a file for the "${fits}" tab: open that tab (above the page title) and choose the file again.`;
+  }
+  const list = have.slice(0, 8).join(", ") + (have.length > 8 ? ", ..." : "");
+  return `This file has no "${wanted}" sheet, so it does not fit this tab${here ? ` ("${here}")` : ""}. Check that it is the right Excel file and the right tab. The sheets in this file: ${list || "(none)"}.`;
+}
+
 /** The workbook has no sheet of that name - a reader of an optional sheet catches this one alone. */
 export class SheetNotFoundError extends SheetReadError {}
 
@@ -180,9 +203,7 @@ export async function readSheet(file: ArrayBuffer, sheetName: string, maxRow = 6
   const actualName = resolveSheetName(sheetNames, sheetName);
   const relId = sheets.find((x) => x.name === actualName)?.relId ?? null;
   if (!relId) {
-    // Most often the wrong file for the screen (the Patent & R&D workbook dropped on Expenses, or the reverse).
-    const have = sheetNames.slice(0, 8).join(", ") + (sheetNames.length > 8 ? ", ..." : "");
-    throw new SheetNotFoundError(`Sheet "${sheetName}" not found. Is this the right file for this tab? The sheets in this file: ${have || "(none)"}.`);
+    throw new SheetNotFoundError(wrongFileMessage(sheetName, sheetNames));
   }
 
   let target: string | null = null;

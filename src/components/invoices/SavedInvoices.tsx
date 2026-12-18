@@ -17,7 +17,7 @@ import { NotifyPanel, type NotifyItem } from "./NotifyPanel";
 /**
  * Whether a horizontally scrolling box still has columns past its right edge.
  * The table keeps its width and scrolls on a narrow window, so the reader is told
- * (a fade and a "More columns" button) rather than left to guess.
+ * (a "More columns" button, with the edges left sharp) rather than left to guess.
  */
 function useMoreToTheRight() {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -58,7 +58,7 @@ const FALLBACK_DESCRIPTION = "Reimbursement for the expense";
 const SORTS = {
   number: { label: "Number", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.number, b.number) },
   title: { label: "Title", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.title, b.title) },
-  customer: { label: "Customer", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.customerName, b.customerName) },
+  customer: { label: "Customer", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.customerCode || a.customerName, b.customerCode || b.customerName) },
   date: { label: "Date", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.invoiceDate, b.invoiceDate) },
   created: { label: "Created", compare: (a: SavedInvoice, b: SavedInvoice) => byText(a.createdOn ?? "", b.createdOn ?? "") },
   amount: { label: "Amount", compare: (a: SavedInvoice, b: SavedInvoice) => a.total - b.total },
@@ -634,10 +634,11 @@ export function SavedInvoices({
               <th className="py-2 pr-3 font-semibold">Title</th>
               <th className="py-2 pr-3 font-semibold">Customer</th>
               <th className="py-2 pr-3 font-semibold hidden lg:table-cell">Description</th>
+              <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
               {showNotes && <th className="py-2 pr-3 font-semibold hidden lg:table-cell">Note</th>}
               <th className="py-2 pr-3 font-semibold">Date</th>
               <th className="py-2 pr-3 font-semibold whitespace-nowrap">Created</th>
-              <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
+              <th className="py-2 pr-3 font-semibold">Created by</th>
               <th className="py-2 pr-3 font-semibold">Status</th>
               <th className="py-2 font-semibold">
                 <span className="sr-only">Actions</span>
@@ -663,16 +664,16 @@ export function SavedInvoices({
                   <NumberChips invoice={invoice} />
                 </td>
                 <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.title}</td>
-                <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">
-                  {invoice.customerName}
-                  {/* The Excel's "To": the code, small, under the name (saves width). */}
-                  {invoice.customerCode && <span className="block text-xs text-slate-500 dark:text-slate-400">{invoice.customerCode}</span>}
+                {/* The abbreviation (the Excel's "Claim to" code) only; the full name is in the hover and still searchable. */}
+                <td className="py-2 pr-3 whitespace-nowrap text-slate-700 dark:text-slate-200" title={invoice.customerName || undefined}>
+                  {invoice.customerCode || invoice.customerName}
                 </td>
                 <td className="py-2 pr-3 hidden lg:table-cell text-slate-700 dark:text-slate-200">
                   <div className="max-w-[16rem] break-words" title={invoice.description || undefined}>
                     {invoice.description || "-"}
                   </div>
                 </td>
+                <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(invoice.total, 0)}</td>
                 {showNotes && (
                   <td className="py-2 pr-3 hidden lg:table-cell text-slate-700 dark:text-slate-200">
                     <div className="max-w-[16rem] break-words whitespace-pre-line animate-[fadeIn_0.3s_ease-in-out]">{invoice.descriptionNote || "-"}</div>
@@ -682,7 +683,7 @@ export function SavedInvoices({
                 <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                   {localStamp(invoice.createdOn) || "-"}
                 </td>
-                <td className="py-2 pr-3 text-right tabular-nums">¥{formatAmount(invoice.total, 0)}</td>
+                <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{invoice.createdBy || "-"}</td>
                 <td className="py-2 pr-3" title={invoice.status === "cancelled" ? invoice.cancelReason : undefined}>
                   {/* One mark: an issued invoice is Sent (soft blue, with a tick) or Not sent (a hollow dot and plain text, quiet until it matters); a cancelled one says so. One hue (rule 33). */}
                   <span
@@ -791,7 +792,7 @@ export function SavedInvoices({
             ))}
             {!isLoading && !error && shown.length === 0 && (
               <tr>
-                <td colSpan={9} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                <td colSpan={10} className="py-6 text-center text-slate-500 dark:text-slate-400">
                   {issued.length ? "No invoice matches the search and filter." : "No invoice has been issued yet."}
                 </td>
               </tr>
@@ -801,7 +802,6 @@ export function SavedInvoices({
       </div>
       {table.moreLeft && (
         <>
-          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 top-9 w-12 bg-gradient-to-r from-white dark:from-[#1a1918] to-transparent" />
           <button
             type="button"
             onClick={() => table.boxRef.current?.scrollBy({ left: -400, behavior: "smooth" })}
@@ -814,7 +814,6 @@ export function SavedInvoices({
       )}
       {table.more && (
         <>
-          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 top-9 w-12 bg-gradient-to-l from-white dark:from-[#1a1918] to-transparent" />
           <button
             type="button"
             onClick={() => table.boxRef.current?.scrollBy({ left: 400, behavior: "smooth" })}
@@ -865,11 +864,12 @@ export function SavedInvoices({
                     <th className="py-2 pr-3 font-semibold">Number</th>
                     <th className="py-2 pr-3 font-semibold">Title</th>
                     <th className="py-2 pr-3 font-semibold">Customer</th>
+                    <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
                     {showNotes && <th className="py-2 pr-3 font-semibold">Note</th>}
                     <th className="py-2 pr-3 font-semibold">Date</th>
                     <th className="py-2 pr-3 font-semibold whitespace-nowrap">Created</th>
+                    <th className="py-2 pr-3 font-semibold">Created by</th>
                     <th className="py-2 pr-3 font-semibold whitespace-nowrap">Cancelled</th>
-                    <th className="py-2 pr-3 font-semibold text-right">Amount (JPY)</th>
                     <th className="py-2 pr-3 font-semibold">Reason</th>
                     <th className="py-2 font-semibold">
                       <span className="sr-only">Actions</span>
@@ -884,7 +884,8 @@ export function SavedInvoices({
                         <NumberChips invoice={invoice} />
                       </td>
                       <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName ? invoice.title : "-"}</td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{invoice.customerName || "-"}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-slate-700 dark:text-slate-200" title={invoice.customerName || undefined}>{invoice.customerCode || invoice.customerName || "-"}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{invoice.total ? `¥${formatAmount(invoice.total, 0)}` : "-"}</td>
                       {showNotes && (
                         <td className="py-2 pr-3 text-slate-700 dark:text-slate-200 max-w-[16rem] break-words whitespace-pre-line">{invoice.descriptionNote || "-"}</td>
                       )}
@@ -892,8 +893,8 @@ export function SavedInvoices({
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300" title={invoice.createdBy ? `Created by ${invoice.createdBy}` : undefined}>
                         {localStamp(invoice.createdOn) || "-"}
                       </td>
+                      <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{invoice.createdBy || "-"}</td>
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">{localStamp(invoice.modifiedOn) || "-"}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{invoice.total ? `¥${formatAmount(invoice.total, 0)}` : "-"}</td>
                       <td className="py-2 pr-3 text-slate-600 dark:text-slate-300 max-w-[16rem] break-words">{invoice.cancelReason || "-"}</td>
                       <td className="py-2 whitespace-nowrap">
                         {hasDocument(invoice) && (
@@ -923,7 +924,7 @@ export function SavedInvoices({
                   ))}
                   {cancelledData && cancelledShown.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={10} className="py-6 text-center text-slate-500 dark:text-slate-400">
                         {cancelledData.invoices.length ? "No cancelled invoice matches the search and filter." : "No invoice has been cancelled."}
                       </td>
                     </tr>
