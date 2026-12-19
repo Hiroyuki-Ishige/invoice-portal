@@ -291,9 +291,6 @@ export async function loginWithPopup(): Promise<AuthenticationResult> {
 }
 
 /**
- * Logout and redirect to post-logout URL
- */
-/**
  * **Sign out of this app only, without going anywhere.**
  *
  * The same local sign-out `logoutWithRedirect` performs, minus the navigation,
@@ -313,6 +310,11 @@ export function clearLocalSession(): void {
   clearMsalCache();
 }
 
+/**
+ * Deliberate sign-out: this app only (2026-12-19, user's decision). Never call
+ * `logoutRedirect` / `logoutPopup`: they end the Microsoft session and sign the
+ * person out of Outlook and Teams too.
+ */
 export async function logoutWithRedirect(): Promise<void> {
   // Simply clear MSAL cache locally and redirect
   // This avoids "interaction_in_progress" errors
@@ -349,20 +351,6 @@ function clearMsalCache(): void {
   msalInitialized = false;
   interactionInProgress = false;
   initPromise = null;
-}
-
-/**
- * Logout using popup
- */
-export async function logoutWithPopup(): Promise<void> {
-  const msal = await ensureInitialized();
-  const account = msal.getActiveAccount();
-
-  await msal.logoutPopup({
-    account,
-    postLogoutRedirectUri: window.location.origin,
-    mainWindowRedirectUri: window.location.origin,
-  });
 }
 
 /**
